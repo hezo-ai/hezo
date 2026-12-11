@@ -166,7 +166,7 @@ Write the second occurrence as shared code, not a copy.
 
 ### Seams
 
-Before writing a helper, check whether it has a home. **Extend the seam; never add a parallel one**, and record a new one in `.dev/seam-registry.md` rather than naming its home inline. That is the full lookup; these are the seams most often reinvented:
+Before writing a helper, find its home in `.dev/seam-registry.md`. **Extend the seam; never add a parallel one**, and record a new one there. The ones most often reinvented:
 
 | Need | Home |
 |---|---|
@@ -178,6 +178,7 @@ Before writing a helper, check whether it has a home. **Extend the seam; never a
 | Shared enums, constants, validation run on both sides | `@hezo/shared` |
 | A resolved operator setting | `runtimeConfig()` - never a bare `process.env` read |
 | Serialising async work per key | `lib/keyed-lock.ts` - never a second mutex |
+| A flow a browser polls to its end | `PolledFlows` (server), `pollFlow` (web) |
 | An optimistic mutation | `useOptimisticMutation` |
 | A primitive more than one app draws with | `@hezo/ui` - never resolve copy or read a raw `var(--token)` inside it |
 | A complete test double | `createStubDocker()` |

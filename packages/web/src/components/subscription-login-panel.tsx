@@ -15,6 +15,7 @@ import {
 	submitSubscriptionLoginCode,
 } from '../hooks/use-ai-providers';
 import { type MessageKey, useI18n } from '../lib/i18n';
+import { pollFlow } from '../lib/poll-flow';
 import { type DeviceCodeState, DeviceCodeSteps } from './ui/device-code-steps';
 
 /** How often the flow is polled while the operator is signing in elsewhere. */
@@ -112,29 +113,28 @@ export function SubscriptionLoginPanel({
 				return;
 			}
 
-			while (!stopRef.current) {
-				let next: SubscriptionLoginState;
-				try {
-					next = await pollSubscriptionLogin(flowId);
-				} catch (e) {
-					if (!stopRef.current) {
-						setState({
-							status: 'failed',
-							error: e instanceof Error ? e.message : String(e),
-							code: 'poll_failed',
-						});
-					}
-					return;
+			try {
+				await pollFlow({
+					poll: () => pollSubscriptionLogin(flowId),
+					stopped: () => stopRef.current,
+					onAnswer: (next) => {
+						setState(next);
+						if (next.status === 'succeeded') {
+							invalidateAiProviders();
+							doneRef.current();
+							return null;
+						}
+						return next.status === 'failed' ? null : POLL_MS;
+					},
+				});
+			} catch (e) {
+				if (!stopRef.current) {
+					setState({
+						status: 'failed',
+						error: e instanceof Error ? e.message : String(e),
+						code: 'poll_failed',
+					});
 				}
-				if (stopRef.current) return;
-				setState(next);
-				if (next.status === 'succeeded') {
-					invalidateAiProviders();
-					doneRef.current();
-					return;
-				}
-				if (next.status === 'failed') return;
-				await new Promise((r) => setTimeout(r, POLL_MS));
 			}
 		})();
 

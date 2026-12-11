@@ -156,7 +156,9 @@ than the window Hezo keeps the sign-in open for, so a code that sat for several 
 refused with nothing wrong at either end. Start again and it works.
 
 Your credential is created inside the sandbox and stored encrypted without passing
-through your browser, so you never copy an auth file around. Before storing it, Hezo asks the
+through your browser, so you never copy an auth file around. Hezo saves it as soon as you
+finish signing in, even if the Hezo page was in the background or your phone was locked at the
+time. Before storing it, Hezo asks the
 provider whether it works, and tells you if the answer is no rather than saving something that
 would fail on your first run.
 

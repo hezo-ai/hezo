@@ -4,7 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Db } from '../src/db/database';
 import type { Env } from '../src/lib/types';
 import { signAdminJwt } from '../src/middleware/auth';
+import { containersInUse } from '../src/services/job-manager';
 import type { SandboxFiles } from '../src/services/sandbox/files';
+import { reapOrphanedContainers } from '../src/services/sandbox/orphan-reaper';
 import type { ContainerEngine } from '../src/services/sandbox/types';
 import { safeClose } from './helpers';
 import { authHeader, createStubDocker, createTestApp } from './helpers/app';
@@ -44,6 +46,12 @@ let exitFile = false;
 let credentialArrivesWithExit = false;
 /** Every script the container was asked to run, for asserting on what was sent. */
 let execScripts: string[] = [];
+/**
+ * When set, removing a container waits for it - the way a managed backend's
+ * delete waits for the provider to report the sandbox destroyed, which takes
+ * seconds rather than the instant a local engine takes.
+ */
+let removal: Promise<void> | null = null;
 
 const CHALLENGE = [
 	'1. Open this link in your browser and sign in to your account',
@@ -116,6 +124,7 @@ function scriptedDocker(): ContainerEngine {
 		},
 		startContainer: async () => undefined,
 		removeContainer: async (id: string) => {
+			if (removal) await removal;
 			liveContainers.delete(id);
 		},
 		execCreate: async (_id: string, config: { Cmd: string[] }) => {
@@ -145,13 +154,21 @@ async function post(path: string, body: unknown, t = token) {
 	});
 }
 
-/** Poll until the flow leaves `starting`, or give up. */
+/**
+ * Poll until the flow reaches `want`, as strictly as the dialog does: any answer
+ * but a 200 fails here, because the dialog ends the sign-in on it.
+ */
 async function pollUntil(flowId: string, want: string, t = token) {
 	for (let i = 0; i < 40; i++) {
 		const res = await app.request(`/api/ai-providers/subscription-login/${flowId}`, {
 			headers: authHeader(t),
 		});
 		const body = await res.json();
+		if (res.status !== 200) {
+			throw new Error(
+				`poll answered ${res.status} while waiting for ${want}: ${JSON.stringify(body)}`,
+			);
+		}
 		if (body.data?.status === want) return { res, body: body.data };
 		await new Promise((r) => setTimeout(r, 50));
 	}
@@ -186,6 +203,7 @@ beforeEach(async () => {
 	exitFile = false;
 	credentialArrivesWithExit = false;
 	execScripts = [];
+	removal = null;
 	liveContainers = new Set();
 	await db.query('DELETE FROM ai_provider_configs');
 });
@@ -277,6 +295,65 @@ describe('a sign-in that completes', () => {
 
 		// The container is released the moment the credential is harvested.
 		expect(liveContainers.size).toBe(0);
+	});
+
+	/**
+	 * A managed backend removes a container by asking the provider to destroy it
+	 * and waiting until it reports destroyed, which takes seconds. The dialog polls
+	 * every second and a half and ends the sign-in on the first answer that is not
+	 * a 200, so a flow that is unreadable during that wait is a sign-in the operator
+	 * finished and was told was lost.
+	 */
+	it('keeps answering while the container is still being removed', async () => {
+		let finishRemoval!: () => void;
+		removal = new Promise<void>((resolve) => {
+			finishRemoval = resolve;
+		});
+
+		const start = await post('/api/ai-providers/subscription-login/start', {
+			provider: AiProvider.OpenAI,
+		});
+		const { flow_id } = (await start.json()).data;
+		log = CHALLENGE;
+		await pollUntil(flow_id, 'awaiting_user');
+
+		authFile = CODEX_AUTH_JSON;
+		const { body: done } = await pollUntil(flow_id, 'succeeded');
+		expect(done.config_id).toBeTruthy();
+		// Read while the removal is still in flight - the window that used to 404.
+		expect(liveContainers.size).toBe(1);
+
+		finishRemoval();
+		await vi.waitFor(() => expect(liveContainers.size).toBe(0));
+		const { body: after } = await pollUntil(flow_id, 'succeeded');
+		expect(after.config_id).toBe(done.config_id);
+	});
+
+	/**
+	 * The page that started a sign-in may not be running when it finishes: a phone
+	 * suspends the tab while its owner signs in somewhere else. The credential is
+	 * stored when the CLI issues it, not when a poll happens to ask.
+	 */
+	it('stores the credential without waiting for a poll', async () => {
+		const start = await post('/api/ai-providers/subscription-login/start', {
+			provider: AiProvider.OpenAI,
+			label: 'Unwatched',
+		});
+		const { flow_id } = (await start.json()).data;
+		log = CHALLENGE;
+		await pollUntil(flow_id, 'awaiting_user');
+
+		authFile = CODEX_AUTH_JSON;
+		await vi.waitFor(
+			async () => {
+				const stored = await db.query<{ label: string }>('SELECT label FROM ai_provider_configs');
+				expect(stored.rows.map((r) => r.label)).toEqual(['Unwatched']);
+			},
+			{ timeout: 5_000 },
+		);
+
+		const { body: done } = await pollUntil(flow_id, 'succeeded');
+		expect(done.config_id).toBeTruthy();
 	});
 
 	it('stores exactly one config even when polls overlap', async () => {
@@ -546,5 +623,42 @@ describe('a CLI that exits', () => {
 		const { body } = await pollUntil(flow_id, 'failed');
 		expect(body.code).toBe('exited_without_credential');
 		expect(liveContainers.size).toBe(0);
+	});
+});
+
+describe('the orphan sweep', () => {
+	/**
+	 * The sweep destroys a container it finds unrecorded on two passes ten minutes
+	 * apart, and a sign-in can stay open longer than that. No table names a
+	 * sign-in container, so the sweep learns it from the live sign-ins.
+	 */
+	it('spares the container of a sign-in that is still open, and only while it is', async () => {
+		const start = await post('/api/ai-providers/subscription-login/start', {
+			provider: AiProvider.OpenAI,
+		});
+		const { flow_id } = (await start.json()).data;
+		const [containerId] = [...liveContainers];
+
+		const swept: string[] = [];
+		const engine = createStubDocker({
+			listContainersByLabel: async () => [{ Id: containerId, Names: [`/${containerId}`] }],
+			removeContainer: async (id: string) => {
+				swept.push(id);
+			},
+		});
+		const twoPasses = async () => {
+			const first = await reapOrphanedContainers(engine, 'instance', await containersInUse(db));
+			await reapOrphanedContainers(engine, 'instance', await containersInUse(db), first.suspected);
+		};
+
+		await twoPasses();
+		expect(swept).toEqual([]);
+
+		await app.request(`/api/ai-providers/subscription-login/${flow_id}`, {
+			method: 'DELETE',
+			headers: authHeader(token),
+		});
+		await twoPasses();
+		expect(swept).toEqual([containerId]);
 	});
 });

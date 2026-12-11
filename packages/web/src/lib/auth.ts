@@ -14,7 +14,7 @@ import {
 	signAuthMessage,
 } from '@hezo/shared';
 import { resetSupportChat } from '@hezo/ui';
-import { ApiError, api } from './api';
+import { ApiError, api, UNKNOWN_ERROR_CODE } from './api';
 import { clearPendingSsoHandle, goToIssuer, markLeavingForIssuerLogout } from './sso';
 
 export interface StatusResponse {
@@ -227,7 +227,7 @@ export async function setPassword(password: string): Promise<void> {
 	} | null;
 	if (!res.ok) {
 		throw new ApiError(
-			json?.error?.code ?? 'UNKNOWN',
+			json?.error?.code ?? UNKNOWN_ERROR_CODE,
 			json?.error?.message ?? res.statusText,
 			res.status,
 		);
