@@ -214,7 +214,7 @@ describe('device/poll branches', () => {
 		expect(body.data.retry_after).toBe(5);
 	});
 
-	it('400s DEVICE_FAILED when the provider reports a terminal error, deleting the flow', async () => {
+	it('400s DEVICE_FAILED when the provider reports a terminal error, and again on a re-poll', async () => {
 		const start = await deviceStart(connectorId);
 		const { data } = (await start.json()) as { data: { flow_id: string } };
 		// The provider no longer knows the device code → expired_token.
@@ -224,9 +224,10 @@ describe('device/poll branches', () => {
 		const body = (await res.json()) as { error: { code: string; message: string } };
 		expect(body.error.code).toBe('DEVICE_FAILED');
 		expect(body.error.message).toBe('expired_token');
-		// The flow entry was consumed — a re-poll is now unknown.
+		// The flow has ended, and a re-poll reads how rather than "unknown flow".
 		const again = await devicePoll(connectorId, data.flow_id);
-		expect(again.status).toBe(404);
+		expect(again.status).toBe(400);
+		expect(((await again.json()) as { error: { code: string } }).error.code).toBe('DEVICE_FAILED');
 	});
 
 	it('400s when the connector loses its device capability mid-flow', async () => {
@@ -342,6 +343,34 @@ describe('device/poll branches', () => {
 		}
 		expect(wakeups.length).toBeGreaterThan(0);
 		expect(wakeups[0].member_id).toBe(task.rows[0].assignee_id);
+	});
+
+	/**
+	 * A device code is exchanged once. A poll whose answer was lost, or a second
+	 * tab, must read the connection that was made - not ask the provider again,
+	 * which a real provider refuses, and not be told the flow is unknown.
+	 */
+	it('answers every poll after approval with the one connection, exchanging the code once', async () => {
+		const start = await deviceStart(connectorId);
+		const { data } = (await start.json()) as { data: { flow_id: string; user_code: string } };
+		sim.approveDeviceFlow(data.user_code, issuedToken);
+		const exchangesBefore = sim.state.deviceExchanges;
+
+		const overlapping = await Promise.all([
+			devicePoll(connectorId, data.flow_id),
+			devicePoll(connectorId, data.flow_id),
+		]);
+		const later = await devicePoll(connectorId, data.flow_id);
+
+		const ids = new Set<string>();
+		for (const res of [...overlapping, later]) {
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as { data: { status: string; connection: { id: string } } };
+			expect(body.data.status).toBe('success');
+			ids.add(body.data.connection.id);
+		}
+		expect(ids.size).toBe(1);
+		expect(sim.state.deviceExchanges - exchangesBefore).toBe(1);
 	});
 
 	it('re-connecting is idempotent: already-registered SSH keys are tolerated', async () => {

@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { SubscriptionLoginState } from '../src/hooks/use-ai-providers';
+import { ApiError } from '../src/lib/api';
 import { withI18n } from './helpers/i18n';
 
 // The panel is transport plus a mapping onto `DeviceCodeSteps`; the flow's own
@@ -172,6 +173,40 @@ test('a code the server refuses is reported, not swallowed', async () => {
 	// left pressing a button that reports nothing either way.
 	await findByText('Hezo could not send that code. Start the sign-in again.');
 	expect(getByTestId('device-code-retry')).toBeTruthy();
+});
+
+/**
+ * A sign-in runs for minutes at a request every second and a half, so one
+ * request that never reached Hezo (a phone changing networks, a proxy
+ * restarting) must not end a sign-in the server is still holding.
+ */
+test('a request that got no answer does not end the sign-in', async () => {
+	pollSubscriptionLogin
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		.mockResolvedValueOnce({
+			status: 'awaiting_user',
+			completion: 'none',
+			url: 'https://auth.openai.com/codex/device',
+			user_code: 'R314-OEASM',
+			expires_at: new Date(Date.now() + 900_000).toISOString(),
+		})
+		.mockImplementation(() => new Promise(() => {}));
+	const { findByTestId, queryByText } = renderPanel();
+
+	expect((await findByTestId('device-code-value', {}, { timeout: 5_000 })).textContent).toBe(
+		'R314-OEASM',
+	);
+	expect(queryByText('Hezo lost contact with the sign-in. Start it again.')).toBeNull();
+});
+
+test('a sign-in the server no longer holds ends at once', async () => {
+	pollSubscriptionLogin.mockRejectedValue(
+		new ApiError('NOT_FOUND', 'Sign-in session not found', 404),
+	);
+	const { findByText } = renderPanel();
+
+	await findByText('Hezo lost contact with the sign-in. Start it again.');
+	expect(pollSubscriptionLogin).toHaveBeenCalledTimes(1);
 });
 
 test('retrying releases the flow the server is still holding', async () => {

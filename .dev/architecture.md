@@ -2998,6 +2998,12 @@ container, an idle member a task has affinity with and a member pinned for unpus
 commits as unreferenced. `suspended` matters most: that is the state a container
 the pool means to resume sits in, and destroying one loses its filesystem.
 
+The sweep reads it through `containersInUse` (`job-manager.ts`), which adds the containers
+live guided sign-ins hold (`subscriptionLoginService.heldContainerIds`). No table names a
+sign-in container, and a sign-in can stay open across two sweeps, so without them the second
+sighting destroys a container an operator is signing in through. Once the sign-in settles its
+container drops out of the set, and one a crash stranded is collected like any other orphan.
+
 **Project-wide teardown covers the whole pool too, for the same reason.**
 `teardownContainer` (project deletion, archive) removes every `container_pool_members` row of
 the project plus whatever `projects.container_id` names, not the named container alone: a
@@ -4916,14 +4922,18 @@ CLI falls back to 80 columns and wraps both the sign-in URL and the token it min
 mechanics and the rest of the traps are `.dev/driving-a-cli-in-a-container.md`.
 
 **The credential never
-reaches the browser** — on success the poll route puts it through `prepareProviderCredential`,
-the same shape check and live provider question a pasted credential answers, then stores it via
-`storeAiProviderKey` and returns only the config id, coalescing concurrent polls so overlapping
-requests insert once. A credential the provider refuses fails the flow as `credential_rejected`
-and stores nothing: a sign-in Hezo drove is not more trustworthy than one the operator pasted,
-because everything between the vendor's screen and the vault is Hezo's own reading of a terminal.
-Every exit path releases the container through `finish`, and `sweepLoginContainers` collects
-anything a mid-flow crash stranded, scoped by an instance-id label value. The login container
+reaches the browser** — the moment the CLI issues it, the flow puts it through
+`prepareProviderCredential`, the same shape check and live provider question a pasted credential
+answers, stores it via `storeAiProviderKey`, and settles on the config id, which is all a poll
+returns. It is stored by the flow, not by whichever poll reads the result, so a sign-in the
+operator finished is kept even when their page never asks again. A credential the provider
+refuses fails the flow as `credential_rejected` and stores nothing: a sign-in Hezo drove is not
+more trustworthy than one the operator pasted, because everything between the vendor's screen
+and the vault is Hezo's own reading of a terminal. Flows live in `PolledFlows` (§ Connector
+storage & OAuth flows), so every exit path settles the flow before its container is released:
+a managed backend's removal waits for the provider to report the sandbox destroyed, and a poll
+landing in that wait still reads the outcome. A container a mid-flow crash stranded carries the
+instance label, so the orphan sweep collects it. The login container
 deliberately gets **no egress proxy**: a sign-in emits no `__HEZO_SECRET_*__` placeholders to
 substitute, and the host it reaches is the model provider's own auth endpoint, already exempt
 from MITM. There is **no MCP twin** for these routes, the same deliberate call
@@ -6014,13 +6024,32 @@ impossible) and a redirect flow would need a per-host registered callback. The s
 is data-driven via `packages/shared/src/types/connector-capabilities.ts`; generic OAuth
 machinery is in `services/oauth/*`, GitHub REST helpers in `services/github.ts`.
 
+**Every flow a browser polls to its end lives in `PolledFlows`** (`lib/polled-flows.ts`): the
+two connector device flows and the AI-provider guided sign-in. Settling is synchronous, so the
+outcome is readable in the same tick the flow stops being live and the flow's cleanup runs only
+after; the outcome then stays readable for `SETTLED_RETENTION_MS`, so a retried request, a
+second tab or a page the browser suspended reads what happened rather than "unknown flow". A
+poll-driven flow runs one step at a time through `advance`, and overlapping polls share that
+step's answer: a device code is exchanged once, and a step that has spent one settles the flow
+rather than throwing. A flow is owned by a key - the admin principal for a sign-in, the team
+and connector for a device flow - and is invisible to any other. Flows are in memory and die
+with the process; a restart answers "unknown flow" and the operator starts again.
+
+**The browser side polls through `pollFlow`** (`packages/web/src/lib/poll-flow.ts`), for
+all three dialogs. Because the server keeps an outcome readable, asking again is always safe,
+so a request that got no answer from Hezo - `isTransientFailure` in `lib/api.ts`: the network
+dropped it, or a 5xx came back with no Hezo error body, which is what the gateway's proxy or
+an unhandled fault sends - is retried for `TRANSIENT_FAILURE_WINDOW_MS` since the last answer.
+An answer Hezo gave, an error included, ends the poll at once.
+
 **Every device sign-in renders through one component.** `DeviceCodeSteps`
 (`packages/web/src/components/ui/device-code-steps.tsx`) draws the numbered rail - copy the
 one-time code, open the provider's page and enter it there, and where a flow hands a code
 back, paste it home - for all three surfaces that have this shape: the connector device flow
 (`ConnectorDeviceFlowDialog`), the generic OAuth broker (`ConnectorOAuthBrokerForm`) and the
 AI-provider guided sign-in (`SubscriptionLoginPanel`, § Guided sign-in above). It is
-presentational: each caller keeps its own transport and feeds a resolved `DeviceCodeState`,
+presentational: each caller keeps its own requests, polls them through `pollFlow`, and feeds a
+resolved `DeviceCodeState`,
 and the rail adapts to what that state carries - no `userCode` drops the copy step, a
 `returnCode` adds a third, and the ordinals follow. The provider's page opens from an anchor
 the operator clicks, never an automatic `window.open`: a tab fired before the code is on

@@ -20,8 +20,8 @@ const log = logger.child('subscription-login');
  * credential is global.
  */
 
-/** Marks every container this module creates, so the sweep below can find them. */
-export const LOGIN_CONTAINER_LABEL = 'hezo.subscription-login';
+/** Marks every container this module creates, so a sign-in container is identifiable. */
+const LOGIN_CONTAINER_LABEL = 'hezo.subscription-login';
 
 /**
  * Nothing here rides the egress proxy, and that is not an oversight.
@@ -68,9 +68,8 @@ export async function acquireLoginContainer(
 		Env: [],
 		WorkingDir: '/workspace',
 		Labels: {
-			// The label's VALUE is the instance id, not a bare marker, so the sweep
-			// below scopes itself in the label query rather than inspecting every
-			// container it finds and reading a label off the result. Several Hezo
+			// The instance label is what the orphan sweep scopes itself by, so a
+			// container a crash stranded mid-flow is collected. Several Hezo
 			// instances can share one managed-backend account.
 			[LOGIN_CONTAINER_LABEL]: instanceId,
 			[INSTANCE_LABEL]: instanceId,
@@ -86,8 +85,9 @@ export async function acquireLoginContainer(
 		if (torn) return;
 		torn = true;
 		await docker.removeContainer(Id, true).catch((e: unknown) => {
-			// Not fatal: `sweepLoginContainers` collects anything left behind, and
-			// the flow's outcome is already decided by the time teardown runs.
+			// Not fatal: the container carries this instance's label, so the orphan
+			// sweep collects it, and the flow's outcome is already decided by the
+			// time teardown runs.
 			log.warn(`could not remove login container ${Id}: ${String(e)}`);
 		});
 	};
@@ -100,32 +100,4 @@ export async function acquireLoginContainer(
 	}
 
 	return { containerId: Id, teardown };
-}
-
-/**
- * Remove login containers left behind by a process that died mid-flow.
- *
- * The registry holding a flow's teardown is in memory, so a crash or restart
- * between creating a container and harvesting its credential strands it. Scoped
- * by label **and** by instance id, so several Hezo instances sharing one managed
- * backend never sweep each other's containers.
- */
-export async function sweepLoginContainers(
-	docker: ContainerEngine,
-	db: Db,
-	dataDir: string,
-): Promise<number> {
-	const instanceId = await getOrCreateInstanceId(db, dataDir);
-	// Scoped in the query itself - another instance's containers never come back.
-	const found = await docker
-		.listContainersByLabel(`${LOGIN_CONTAINER_LABEL}=${instanceId}`)
-		.catch(() => [] as Array<{ Id: string; Names: string[] }>);
-
-	let removed = 0;
-	for (const { Id } of found) {
-		await docker.removeContainer(Id, true).catch(() => undefined);
-		removed++;
-	}
-	if (removed > 0) log.info(`swept ${removed} stranded sign-in container(s)`);
-	return removed;
 }

@@ -536,6 +536,19 @@ const SKIP_WARN_INTERVAL_MS = 60_000;
 // heartbeat. Prevents back-to-back runs when the configured interval is shorter
 // than the run itself.
 
+/**
+ * Every container this instance is using, as the orphan sweep must see it: the
+ * ones the database records, plus the ones live sign-ins hold, which no table
+ * records because a sign-in lives in memory only.
+ */
+export async function containersInUse(db: Db): Promise<Set<string>> {
+	const { listReferencedContainerIds } = await import('./sandbox/pool-db');
+	const { subscriptionLoginService } = await import('./subscription-login');
+	const inUse = await listReferencedContainerIds(db);
+	for (const id of subscriptionLoginService.heldContainerIds()) inUse.add(id);
+	return inUse;
+}
+
 export class JobManager {
 	private cron: Cron;
 	private runningTasks = new Map<string, RunningTask>();
@@ -4633,14 +4646,12 @@ export class JobManager {
 			return;
 		}
 		const { reapOrphanedContainers } = await import('./sandbox/orphan-reaper');
-		const { listReferencedContainerIds, settleReapedContainerUptime } = await import(
-			'./sandbox/pool-db'
-		);
+		const { settleReapedContainerUptime } = await import('./sandbox/pool-db');
 		const { getOrCreateInstanceId } = await import('./telemetry');
 		const result = await reapOrphanedContainers(
 			docker,
 			await getOrCreateInstanceId(db, this.deps.dataDir),
-			await listReferencedContainerIds(db),
+			await containersInUse(db),
 			this.suspectedOrphanContainers,
 			{
 				requireSecondSighting: !opts.atStartup,

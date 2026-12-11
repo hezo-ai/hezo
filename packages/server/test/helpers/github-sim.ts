@@ -67,13 +67,17 @@ export interface GitHubSimState {
 	 */
 	mergedCommits: Set<string>;
 	deviceFlows: Map<string, DeviceFlowEntry>;
+	/** How many times an approved device code was exchanged for a token. */
+	deviceExchanges: number;
 	oauthCodes: Map<string, string>;
 }
 
 export interface GitHubSim {
 	baseUrl: string;
 	state: GitHubSimState;
-	seed(partial: Partial<Omit<GitHubSimState, 'deviceFlows' | 'oauthCodes'>>): void;
+	seed(
+		partial: Partial<Omit<GitHubSimState, 'deviceFlows' | 'deviceExchanges' | 'oauthCodes'>>,
+	): void;
 	approveDeviceFlow(userCode: string, accessToken?: string): void;
 	addCode(code: string, accessToken?: string): void;
 	destroy(): Promise<void>;
@@ -89,6 +93,7 @@ export async function createGitHubSim(): Promise<GitHubSim> {
 		authKeys: [],
 		mergedCommits: new Set(),
 		deviceFlows: new Map(),
+		deviceExchanges: 0,
 		oauthCodes: new Map(),
 	};
 
@@ -134,6 +139,7 @@ export async function createGitHubSim(): Promise<GitHubSim> {
 			if (!flow) return c.json({ error: 'expired_token' });
 			if (flow.expiresAt < Date.now()) return c.json({ error: 'expired_token' });
 			if (!flow.approvedToken) return c.json({ error: 'authorization_pending' });
+			state.deviceExchanges++;
 			return c.json({
 				access_token: flow.approvedToken,
 				token_type: 'bearer',

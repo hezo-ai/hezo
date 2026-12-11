@@ -236,9 +236,12 @@ describe('oauth-device full acquisition', () => {
 			expect(linked.rows[0].oauth_connection_id).toBe(connId);
 			expect(linked.rows[0].activated_at).toBeTruthy();
 
-			// The flow entry was consumed — re-polling is now unknown.
+			// The flow has ended, and a re-poll reads the same connection rather than
+			// asking the provider to exchange a spent code.
 			const again = await poll(apiConnectorId, startData.flow_id);
-			expect(again.status).toBe(404);
+			expect(again.status).toBe(200);
+			const againBody = (await again.json()) as { data: { connection: { id: string } } };
+			expect(againBody.data.connection.id).toBe(connId);
 		} finally {
 			await sim.destroy();
 		}

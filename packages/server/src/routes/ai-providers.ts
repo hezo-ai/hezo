@@ -11,10 +11,11 @@ import {
 	isManagedAiProvider,
 	providerRuntimes,
 	providerSupportsRuntime,
-	type SubscriptionLoginFailure,
 	validateAllowanceDailyShare,
 } from '@hezo/shared';
 import { type Context, Hono } from 'hono';
+import type { MasterKeyManager } from '../crypto/master-key';
+import type { Db } from '../db/database';
 import { err, ok } from '../lib/response';
 import { isUniqueViolation } from '../lib/sql';
 import type { AuthInfo, Env } from '../lib/types';
@@ -31,6 +32,7 @@ import {
 	storeAiProviderKey,
 	updateAiProviderConfig,
 } from '../services/ai-provider-keys';
+import type { ChatSessionManager } from '../services/chat-session-manager';
 import { listCredentialModels } from '../services/credential-models';
 import { initialDefaultModel, refreshModelPins } from '../services/model-pins';
 import { probeProvesCredentialDead, probeProviderCatalog } from '../services/provider-catalog';
@@ -38,6 +40,8 @@ import { deliverSeedBrief } from '../services/seed';
 import { validateSubscriptionBlob } from '../services/subscription-auth';
 import {
 	LOGIN_FLOW_TTL_MS,
+	type LoginFlow,
+	type LoginOutcome,
 	loginRuntimeFor,
 	SubscriptionLoginUnsupportedError,
 	subscriptionLoginService,
@@ -73,10 +77,16 @@ async function refuseManagedConfig(c: Context<Env>, configId: string): Promise<R
  * caught so a failed send never fails the credential change that triggered it.
  */
 async function sendPendingSeedBrief(c: Context<Env>): Promise<void> {
-	const manager = c.get('chatSessionManager');
+	await deliverPendingSeedBrief(c.get('db'), c.get('chatSessionManager'));
+}
+
+async function deliverPendingSeedBrief(
+	db: Db,
+	manager: ChatSessionManager | undefined,
+): Promise<void> {
 	if (!manager) return;
 	try {
-		await deliverSeedBrief(c.get('db'), manager);
+		await deliverSeedBrief(db, manager);
 	} catch (e) {
 		log.error('Failed to send the seeded brief to the CEO chat:', e);
 	}
@@ -710,10 +720,10 @@ aiProvidersRoutes.get('/ai-providers/:configId/models', async (c) => {
  * browser they are already signed into; an agent cannot complete one, and a tool
  * that starts a flow no caller can finish would only strand containers.
  *
- * The credential never reaches the browser. On success the server stores it
- * straight from the container into the vault and the poll returns the created
- * config - which is the whole point of the feature, since pasting `auth.json`
- * into a form is exactly what it replaces.
+ * The credential never reaches the browser. The server stores it straight from
+ * the container into the vault the moment the CLI issues it, and the poll
+ * returns the created config - which is the whole point of the feature, since
+ * pasting `auth.json` into a form is exactly what it replaces.
  */
 
 /** Who a flow belongs to. Admin sessions and API keys are distinct principals. */
@@ -725,21 +735,64 @@ function ownerKeyOf(auth: AuthInfo): string {
 }
 
 /**
- * The store that a succeeded flow triggers, memoized per flow.
+ * Store the credential a guided sign-in harvested, and say how the sign-in ended.
  *
- * Polls overlap - the client asks again before the previous answer lands - and
- * both would see `succeeded` and both would insert a config. Coalescing on the
- * flow id makes the insert happen once and every later poll await the same
- * promise, the same shape `loadAllSecrets` uses for the vault.
+ * Put through the same shape check and the same live question a pasted
+ * credential answers. A sign-in Hezo drove is not more trustworthy than one the
+ * operator pasted - it is less, because everything between the vendor's screen
+ * and this line is Hezo's own reading of a terminal. Storing it unasked is what
+ * turns a misread token into a provider that looks configured and refuses every
+ * run.
  */
-const persistedFlows = new Map<string, Promise<string>>();
-
-/** Label the operator typed, held until the flow succeeds and needs it. */
-const flowLabels = new Map<string, string | undefined>();
-
-function forgetFlow(flowId: string): void {
-	persistedFlows.delete(flowId);
-	flowLabels.delete(flowId);
+async function storeSignedInCredential(
+	deps: {
+		db: Db;
+		masterKeyManager: MasterKeyManager;
+		chatSessionManager: ChatSessionManager | undefined;
+		label: string | undefined;
+	},
+	credential: string,
+	flow: LoginFlow,
+): Promise<LoginOutcome> {
+	const { db, masterKeyManager } = deps;
+	const prepared = await prepareProviderCredential(
+		flow.provider,
+		AiAuthMethod.Subscription,
+		credential,
+		undefined,
+	);
+	if (!prepared.ok) {
+		return { status: 'failed', error: prepared.message, code: 'credential_rejected' };
+	}
+	if (!masterKeyManager.getKey()) {
+		return { status: 'failed', error: 'Master key is locked', code: 'internal' };
+	}
+	try {
+		const model = await initialDefaultModel(db, flow.provider, AiAuthMethod.Subscription);
+		const configId = await storeAiProviderKey(
+			db,
+			masterKeyManager,
+			flow.provider,
+			prepared.value,
+			AiAuthMethod.Subscription,
+			deps.label,
+			{},
+			flow.runtime,
+			model,
+		);
+		await deliverPendingSeedBrief(db, deps.chatSessionManager);
+		return { status: 'succeeded', configId };
+	} catch (e) {
+		if (isUniqueViolation(e)) {
+			return {
+				status: 'failed',
+				error: 'A provider with that name already exists',
+				code: 'internal',
+			};
+		}
+		log.error(`could not store a signed-in credential: ${String(e)}`);
+		return { status: 'failed', error: 'Could not save the credential', code: 'internal' };
+	}
 }
 
 aiProvidersRoutes.post('/ai-providers/subscription-login/start', async (c) => {
@@ -782,6 +835,12 @@ aiProvidersRoutes.post('/ai-providers/subscription-login/start', async (c) => {
 	}
 
 	try {
+		const storeDeps = {
+			db,
+			masterKeyManager,
+			chatSessionManager: c.get('chatSessionManager'),
+			label: typeof body.label === 'string' ? body.label.trim() || undefined : undefined,
+		};
 		const flow = await subscriptionLoginService.start({
 			provider,
 			storedRuntime: runtimeChoice.value,
@@ -789,9 +848,8 @@ aiProvidersRoutes.post('/ai-providers/subscription-login/start', async (c) => {
 			engine: docker,
 			containerId: container.containerId,
 			teardown: container.teardown,
+			store: (credential, started) => storeSignedInCredential(storeDeps, credential, started),
 		});
-		const label = typeof body.label === 'string' ? body.label.trim() || undefined : undefined;
-		flowLabels.set(flow.id, label);
 		return ok(c, { flow_id: flow.id, provider, status: flow.state.status }, 201);
 	} catch (e) {
 		// A CLI that no longer offers its flow lands here. The client turns this
@@ -808,14 +866,18 @@ aiProvidersRoutes.get('/ai-providers/subscription-login/:flowId', async (c) => {
 	const denied = requireAdminEquivalent(c);
 	if (denied) return denied;
 
-	const flowId = c.req.param('flowId');
-	const owner = ownerKeyOf(c.get('auth'));
-	const flow =
-		subscriptionLoginService.get(flowId, owner) ??
-		subscriptionLoginService.getSettled(flowId, owner);
-	if (!flow) return err(c, 'NOT_FOUND', 'Sign-in session not found', 404);
+	const reading = subscriptionLoginService.read(c.req.param('flowId'), ownerKeyOf(c.get('auth')));
+	if (!reading) return err(c, 'NOT_FOUND', 'Sign-in session not found', 404);
 
-	const state = flow.state;
+	if (reading.settled) {
+		const { outcome } = reading;
+		return outcome.status === 'succeeded'
+			? ok(c, { status: outcome.status, config_id: outcome.configId })
+			: ok(c, { status: outcome.status, error: outcome.error, code: outcome.code });
+	}
+
+	const flow = reading.live;
+	const { state } = flow;
 	if (state.status === 'awaiting_user') {
 		return ok(c, {
 			status: state.status,
@@ -825,65 +887,7 @@ aiProvidersRoutes.get('/ai-providers/subscription-login/:flowId', async (c) => {
 			expires_at: new Date(flow.createdAt + LOGIN_FLOW_TTL_MS).toISOString(),
 		});
 	}
-	if (state.status === 'failed') {
-		return ok(c, { status: state.status, error: state.error, code: state.code });
-	}
-	if (state.status !== 'succeeded') return ok(c, { status: state.status });
-
-	// Succeeded: store the harvested credential, exactly once across every poll.
-	let pending = persistedFlows.get(flowId);
-	if (!pending) {
-		const masterKeyManager = c.get('masterKeyManager');
-		if (!masterKeyManager.getKey()) return err(c, 'LOCKED', 'Master key is locked', 401);
-		const db = c.get('db');
-		// Put through the same shape check and the same live question a pasted
-		// credential answers. A sign-in Hezo drove is not more trustworthy than one
-		// the operator pasted - it is less, because everything between the vendor's
-		// screen and this line is Hezo's own reading of a terminal. Storing it
-		// unasked is what turns a misread token into a provider that looks
-		// configured and refuses every run.
-		const prepared = await prepareProviderCredential(
-			flow.provider,
-			AiAuthMethod.Subscription,
-			state.credential,
-			undefined,
-		);
-		if (!prepared.ok) {
-			forgetFlow(flowId);
-			return ok(c, {
-				status: 'failed',
-				error: prepared.message,
-				code: 'credential_rejected' satisfies SubscriptionLoginFailure,
-			});
-		}
-		pending = initialDefaultModel(db, flow.provider, AiAuthMethod.Subscription).then((model) =>
-			storeAiProviderKey(
-				db,
-				masterKeyManager,
-				flow.provider,
-				prepared.value,
-				AiAuthMethod.Subscription,
-				flowLabels.get(flowId),
-				{},
-				flow.runtime,
-				model,
-			),
-		);
-		persistedFlows.set(flowId, pending);
-	}
-
-	try {
-		const configId = await pending;
-		await sendPendingSeedBrief(c);
-		return ok(c, { status: 'succeeded', config_id: configId });
-	} catch (e) {
-		forgetFlow(flowId);
-		if (isUniqueViolation(e)) {
-			return err(c, 'DUPLICATE_LABEL', 'A provider with that name already exists', 409);
-		}
-		log.error(`could not store a signed-in credential: ${String(e)}`);
-		return err(c, 'STORE_FAILED', 'Could not save the credential', 500);
-	}
+	return ok(c, { status: state.status });
 });
 
 aiProvidersRoutes.post('/ai-providers/subscription-login/:flowId/code', async (c) => {
@@ -907,9 +911,10 @@ aiProvidersRoutes.delete('/ai-providers/subscription-login/:flowId', async (c) =
 	const denied = requireAdminEquivalent(c);
 	if (denied) return denied;
 
-	const flowId = c.req.param('flowId');
-	const cancelled = await subscriptionLoginService.cancel(flowId, ownerKeyOf(c.get('auth')));
-	forgetFlow(flowId);
+	const cancelled = await subscriptionLoginService.cancel(
+		c.req.param('flowId'),
+		ownerKeyOf(c.get('auth')),
+	);
 	if (!cancelled) return err(c, 'NOT_FOUND', 'Sign-in session not found', 404);
 	return ok(c, { cancelled: true });
 });

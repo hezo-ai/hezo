@@ -1,10 +1,10 @@
-import { randomBytes } from 'node:crypto';
 import {
 	type AgentRuntime,
 	type AiProvider,
 	effectiveRuntime,
 	type SubscriptionLoginFailure,
 } from '@hezo/shared';
+import { type FlowReading, PolledFlows } from '../lib/polled-flows';
 import { RUNTIME_HOME_LAYOUTS } from './runtime-home';
 import {
 	bracketedPasteEnabled,
@@ -66,10 +66,14 @@ const POLL_INTERVAL_MS = 1_000;
  */
 const CODE_ACCEPT_TIMEOUT_MS = 45_000;
 
+/** Where a live flow stands. */
 export type LoginFlowState =
 	| { status: 'starting' }
-	| { status: 'awaiting_user'; challenge: LoginChallenge; completion: 'none' | 'code' }
-	| { status: 'succeeded'; credential: string }
+	| { status: 'awaiting_user'; challenge: LoginChallenge; completion: 'none' | 'code' };
+
+/** How a flow ended. A success names the stored config and never carries the credential. */
+export type LoginOutcome =
+	| { status: 'succeeded'; configId: string }
 	| { status: 'failed'; error: string; code: LoginFailureCode };
 
 /**
@@ -88,6 +92,13 @@ export interface LoginFlow {
 	state: LoginFlowState;
 }
 
+/**
+ * Stores the credential a flow harvested and says how the flow ended. Supplied
+ * by whoever starts the flow, because storing needs the vault and the database,
+ * which this service does not hold.
+ */
+export type StoreLoginCredential = (credential: string, flow: LoginFlow) => Promise<LoginOutcome>;
+
 interface FlowEntry extends LoginFlow {
 	driver: SubscriptionLoginDriver;
 	engine: ContainerEngine;
@@ -95,6 +106,7 @@ interface FlowEntry extends LoginFlow {
 	dir: string;
 	/** Released on every exit path - success, failure, cancel, expiry. */
 	teardown: () => Promise<void>;
+	store: StoreLoginCredential;
 	abort: AbortController;
 	/** When the operator's code reached the CLI; null until one has. */
 	codeSubmittedAt: number | null;
@@ -152,33 +164,30 @@ export function loginRuntimeFor(
 }
 
 /**
- * In-memory registry of live sign-ins.
+ * The live sign-ins, held in {@link PolledFlows}.
  *
- * Deliberately not persisted: a flow is bound to a container and a challenge
- * that both die with the process, so a row surviving a restart would describe
- * something that no longer exists. A restart drops every flow and the operator
- * starts again, which is the honest outcome.
+ * Every exit path - success, each failure, cancel and expiry - settles the flow
+ * there, which makes the outcome readable before the container is released.
+ * Releasing a managed-backend container waits for the provider to finish
+ * destroying it, and a poll landing in that wait must still find the flow.
  */
 export class SubscriptionLoginService {
-	private readonly flows = new Map<string, FlowEntry>();
-
-	/** Flows whose TTL has passed, torn down lazily on every touch. */
-	private prune(): void {
-		const cutoff = Date.now() - LOGIN_FLOW_TTL_MS;
-		for (const [id, flow] of this.flows) {
-			if (flow.createdAt < cutoff) {
-				void this.finish(id, {
-					status: 'failed',
-					error: 'Sign-in expired before it was completed',
-					code: 'completion_timeout',
-				});
-			}
-		}
-	}
+	private readonly flows = new PolledFlows<FlowEntry, LoginOutcome>({
+		liveTtlMs: LOGIN_FLOW_TTL_MS,
+		expired: () => ({
+			status: 'failed',
+			error: 'Sign-in expired before it was completed',
+			code: 'completion_timeout',
+		}),
+		release: async (flow) => {
+			flow.abort.abort();
+			await flow.teardown();
+		},
+	});
 
 	/**
 	 * Launch a sign-in and return its id. The challenge is not ready yet; the
-	 * caller polls {@link get} for it.
+	 * caller polls {@link read} for it.
 	 *
 	 * The capability probe runs before anything is shown, so a CLI that no longer
 	 * offers this flow fails here by name rather than as a silent hang.
@@ -190,9 +199,9 @@ export class SubscriptionLoginService {
 		engine: ContainerEngine;
 		containerId: string;
 		teardown: () => Promise<void>;
+		store: StoreLoginCredential;
 	}): Promise<LoginFlow> {
-		this.prune();
-		const { provider, storedRuntime, ownerId, engine, containerId, teardown } = opts;
+		const { provider, storedRuntime, ownerId, engine, containerId, teardown, store } = opts;
 
 		const runtime = effectiveRuntime(provider, storedRuntime);
 		const driver = runtime ? SUBSCRIPTION_LOGIN_DRIVERS[runtime] : null;
@@ -215,12 +224,8 @@ export class SubscriptionLoginService {
 			}
 		}
 
-		const id = randomBytes(16).toString('hex');
-		const dir = `${LOGIN_BASE_DIR}/${id}`;
-		const layout = RUNTIME_HOME_LAYOUTS[runtime];
-
-		const entry: FlowEntry = {
-			id,
+		const { id, live: entry } = this.flows.open(ownerId, (flowId) => ({
+			id: flowId,
 			provider,
 			runtime,
 			ownerId,
@@ -229,12 +234,14 @@ export class SubscriptionLoginService {
 			driver,
 			engine,
 			containerId,
-			dir,
+			dir: `${LOGIN_BASE_DIR}/${flowId}`,
 			teardown,
+			store,
 			abort: new AbortController(),
 			codeSubmittedAt: null,
-		};
-		this.flows.set(id, entry);
+		}));
+		const { dir } = entry;
+		const layout = RUNTIME_HOME_LAYOUTS[runtime];
 
 		// The CLI's config home is the flow's own directory, so `auth-file`
 		// harvesting reads exactly the path a run would later mount.
@@ -261,16 +268,28 @@ export class SubscriptionLoginService {
 			);
 		}
 
-		void this.watch(id);
+		void this.watch(entry);
 		return entry;
 	}
 
-	/** Current state, with the owner re-checked as `routes/oauth.ts` does on poll. */
-	get(id: string, ownerId: string): LoginFlow | null {
-		this.prune();
-		const flow = this.flows.get(id);
-		if (!flow || flow.ownerId !== ownerId) return null;
-		return flow;
+	/** The flow's live state or its outcome, for its owner only. */
+	read(id: string, ownerId: string): FlowReading<LoginFlow, LoginOutcome> | null {
+		return this.flows.read(id, ownerId);
+	}
+
+	/**
+	 * The containers live sign-ins are running in. No table records them, so the
+	 * orphan sweep reads them here; without them a sign-in that outlasts two
+	 * sweeps has its container destroyed under it.
+	 */
+	heldContainerIds(): string[] {
+		return this.flows.liveFlows().map((flow) => flow.containerId);
+	}
+
+	/** The live flow, for its owner only. */
+	private live(id: string, ownerId: string): FlowEntry | null {
+		const reading = this.flows.read(id, ownerId);
+		return reading && !reading.settled ? reading.live : null;
 	}
 
 	/**
@@ -281,8 +300,8 @@ export class SubscriptionLoginService {
 	 * put stray input in front of whatever it does read.
 	 */
 	async submitCode(id: string, ownerId: string, code: string): Promise<boolean> {
-		const flow = this.flows.get(id);
-		if (!flow || flow.ownerId !== ownerId) return false;
+		const flow = this.live(id, ownerId);
+		if (!flow) return false;
 		if (flow.state.status !== 'awaiting_user' || flow.driver.completion !== 'code') return false;
 
 		// The prompt's own paste setting, taken from the output it has printed so
@@ -308,21 +327,11 @@ export class SubscriptionLoginService {
 		return true;
 	}
 
-	/** Operator-initiated stop. Tears the container down like any other exit. */
+	/** Operator-initiated stop. Answers once the container is released. */
 	async cancel(id: string, ownerId: string): Promise<boolean> {
-		const flow = this.flows.get(id);
-		if (!flow || flow.ownerId !== ownerId) return false;
+		if (!this.live(id, ownerId)) return false;
 		await this.finish(id, { status: 'failed', error: 'Sign-in cancelled', code: 'cancelled' });
 		return true;
-	}
-
-	/** Drop every flow - process shutdown, so nothing is left holding a container. */
-	async shutdown(): Promise<void> {
-		await Promise.all(
-			[...this.flows.keys()].map((id) =>
-				this.finish(id, { status: 'failed', error: 'Server shutting down', code: 'cancelled' }),
-			),
-		);
 	}
 
 	/**
@@ -333,10 +342,8 @@ export class SubscriptionLoginService {
 	 * not - Daytona's redirects stderr to a file drained only on close, which
 	 * would strand a challenge printed there.
 	 */
-	private async watch(id: string): Promise<void> {
-		const flow = this.flows.get(id);
-		if (!flow) return;
-		const { driver, engine, containerId, dir, abort } = flow;
+	private async watch(flow: FlowEntry): Promise<void> {
+		const { id, driver, engine, containerId, dir, abort } = flow;
 		const files = engine.files(containerId, dir);
 		const startedAt = Date.now();
 
@@ -365,7 +372,7 @@ export class SubscriptionLoginService {
 				if (flow.state.status === 'awaiting_user') {
 					const credential = await this.tryHarvest(flow, files, log);
 					if (credential) {
-						await this.finish(id, { status: 'succeeded', credential });
+						await this.conclude(flow, credential);
 						return;
 					}
 					// The CLI exiting without a credential is terminal: nothing else
@@ -381,16 +388,15 @@ export class SubscriptionLoginService {
 					if (await files.exists(LOGIN_EXIT_FILE)) {
 						const final = await files.read(LOGIN_LOG_FILE).catch(() => log);
 						const late = await this.tryHarvest(flow, files, final);
-						await this.finish(
-							id,
-							late
-								? { status: 'succeeded', credential: late }
-								: {
-										status: 'failed',
-										error: `${driver.argv[0]} exited before a credential was issued`,
-										code: 'exited_without_credential',
-									},
-						);
+						if (late) {
+							await this.conclude(flow, late);
+						} else {
+							await this.finish(id, {
+								status: 'failed',
+								error: `${driver.argv[0]} exited before a credential was issued`,
+								code: 'exited_without_credential',
+							});
+						}
 						return;
 					}
 					// A refused code leaves the CLI running with its own error on screen,
@@ -447,48 +453,33 @@ export class SubscriptionLoginService {
 	}
 
 	/**
-	 * Settle a flow and release its container, exactly once.
+	 * Store a harvested credential and settle the flow on the result.
 	 *
-	 * Every exit path lands here - success, each failure, cancel, TTL expiry and
-	 * shutdown - so there is one place that can strand a container and it is this
-	 * one. Teardown failures are swallowed: the flow's outcome is already decided,
-	 * and a container that outlives it is swept by label.
+	 * Stored here, the moment the CLI issues it, rather than by whichever poll
+	 * reads the result, so a sign-in the operator finished is kept even when their
+	 * page never asks again. The flow stays live until the store answers, so a
+	 * poll in the meantime still reads it as waiting.
 	 */
-	private async finish(id: string, state: LoginFlowState): Promise<void> {
-		const flow = this.flows.get(id);
-		if (!flow) return;
-		this.flows.delete(id);
-		flow.state = state;
-		flow.abort.abort();
-		await flow.teardown().catch(() => undefined);
-
-		// A settled flow stays readable briefly so the poll that follows the last
-		// state change sees the outcome rather than a bare 404.
-		this.settled.set(id, { flow, at: Date.now() });
-		for (const [key, held] of this.settled) {
-			if (Date.now() - held.at > SETTLED_RETENTION_MS) this.settled.delete(key);
-		}
+	private async conclude(flow: FlowEntry, credential: string): Promise<void> {
+		const outcome = await flow.store(credential, flow).catch(
+			(e: unknown): LoginOutcome => ({
+				status: 'failed',
+				error: e instanceof Error ? e.message : String(e),
+				code: 'internal',
+			}),
+		);
+		await this.finish(flow.id, outcome);
 	}
 
-	private readonly settled = new Map<string, { flow: FlowEntry; at: number }>();
-
-	/** State of a flow that has already settled, for the poll that reads the result. */
-	getSettled(id: string, ownerId: string): LoginFlow | null {
-		const held = this.settled.get(id);
-		if (!held || held.flow.ownerId !== ownerId) return null;
-		return held.flow;
+	/** Settle a flow and wait for its container to be released. */
+	private finish(id: string, outcome: LoginOutcome): Promise<void> {
+		return this.flows.settle(id, outcome);
 	}
 }
 
-/** How long a settled flow's outcome remains readable to its poller. */
-const SETTLED_RETENTION_MS = 60_000;
-
 /**
- * The instance the routes drive.
- *
- * Module-level for the same reason `routes/oauth.ts` keeps its device-flow map
- * there: a flow is bound to a container and a challenge that both die with this
- * process, so there is nothing a second instance could usefully hold and nothing
- * worth persisting. Exported so shutdown can drain it.
+ * The instance the routes drive. Module-level because a flow is bound to a
+ * container and a challenge that both die with this process, so there is
+ * nothing a second instance could usefully hold.
  */
 export const subscriptionLoginService = new SubscriptionLoginService();

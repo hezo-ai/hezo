@@ -129,35 +129,43 @@ export function useDeviceStart(projectId: string) {
 	});
 }
 
+/** The shortest wait between device-flow polls, whatever the provider asks for. */
+const DEVICE_POLL_FLOOR_MS = 2_000;
+
+/** How long to wait before polling a pending device flow again. */
+export function devicePollDelayMs(pending: DeviceFlowPending, intervalSecs: number): number {
+	return Math.max(DEVICE_POLL_FLOOR_MS, (pending.retry_after ?? intervalSecs) * 1000);
+}
+
 /**
- * Poll a GitHub device flow once. The server returns 202 with a pending status
- * while the user hasn't authorized yet, so this can't use `api.post` (which
- * treats non-2xx-data uniformly); it reads the envelope directly and surfaces
- * the pending/success discriminant to the caller's polling loop.
+ * Poll a connector device flow once. A 202 carries `pending` until the user
+ * authorizes; on success the connector lists are refreshed. `route` names the
+ * capability-driven flow or the generic OAuth broker.
  */
-export async function pollDeviceFlow(
+async function pollConnectorDeviceFlow(
+	route: 'device' | 'oauth-device',
 	projectId: string,
 	connectorId: string,
 	flowId: string,
 ): Promise<DeviceFlowPollResult> {
-	const token = api.getToken();
-	const res = await fetch(`/api/projects/${projectId}/connectors/${connectorId}/device/poll`, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
-		},
-		body: JSON.stringify({ flow_id: flowId }),
-	});
-	const json = (await res.json()) as { data?: DeviceFlowPollResult; error?: { message: string } };
-	if (!res.ok && res.status !== 202) {
-		throw new Error(json.error?.message ?? `device poll failed (${res.status})`);
-	}
-	if (json.data?.status === 'success') {
+	const result = await api.post<DeviceFlowPollResult>(
+		`/api/projects/${projectId}/connectors/${connectorId}/${route}/poll`,
+		{ flow_id: flowId },
+	);
+	if (result.status === 'success') {
 		queryClient.invalidateQueries({ queryKey: queryKeys.projects.oauthConnections(projectId) });
 		queryClient.invalidateQueries({ queryKey: queryKeys.projects.connectors(projectId) });
 	}
-	return json.data as DeviceFlowPollResult;
+	return result;
+}
+
+/** Poll a capability-driven (GitHub) device flow once. */
+export function pollDeviceFlow(
+	projectId: string,
+	connectorId: string,
+	flowId: string,
+): Promise<DeviceFlowPollResult> {
+	return pollConnectorDeviceFlow('device', projectId, connectorId, flowId);
 }
 
 /** The bundled OAuth-provider descriptors used by the generic OAuth-broker form. */
@@ -185,37 +193,13 @@ export function useBrokerDeviceStart(projectId: string) {
 	});
 }
 
-/**
- * Poll a broker device flow once. Mirrors {@link pollDeviceFlow}: the server
- * returns 202 with a pending status until the user authorizes, so it reads the
- * envelope directly and surfaces the pending/success discriminant.
- */
-export async function pollBrokerDeviceFlow(
+/** Poll a generic OAuth-broker device flow once. */
+export function pollBrokerDeviceFlow(
 	projectId: string,
 	connectorId: string,
 	flowId: string,
 ): Promise<DeviceFlowPollResult> {
-	const token = api.getToken();
-	const res = await fetch(
-		`/api/projects/${projectId}/connectors/${connectorId}/oauth-device/poll`,
-		{
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				...(token ? { Authorization: `Bearer ${token}` } : {}),
-			},
-			body: JSON.stringify({ flow_id: flowId }),
-		},
-	);
-	const json = (await res.json()) as { data?: DeviceFlowPollResult; error?: { message: string } };
-	if (!res.ok && res.status !== 202) {
-		throw new Error(json.error?.message ?? `device poll failed (${res.status})`);
-	}
-	if (json.data?.status === 'success') {
-		queryClient.invalidateQueries({ queryKey: queryKeys.projects.oauthConnections(projectId) });
-		queryClient.invalidateQueries({ queryKey: queryKeys.projects.connectors(projectId) });
-	}
-	return json.data as DeviceFlowPollResult;
+	return pollConnectorDeviceFlow('oauth-device', projectId, connectorId, flowId);
 }
 
 /**

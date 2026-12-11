@@ -18,6 +18,20 @@ export function isNotFound(e: unknown): boolean {
 	return e instanceof ApiError && e.status === 404;
 }
 
+/** The code an error carries when the response had no Hezo error body. */
+export const UNKNOWN_ERROR_CODE = 'UNKNOWN';
+
+/**
+ * Whether a request failed without Hezo deciding the answer: the network
+ * dropped it, or a 5xx came back carrying no Hezo error (a proxy or gateway in
+ * front of Hezo answered, or a fault Hezo did not handle). Asking again can get
+ * a different answer. Every other failure is the server's verdict.
+ */
+export function isTransientFailure(e: unknown): boolean {
+	if (!(e instanceof ApiError)) return true;
+	return e.status >= 500 && e.code === UNKNOWN_ERROR_CODE;
+}
+
 export interface PaginationMeta {
 	page: number;
 	per_page: number;
@@ -76,7 +90,7 @@ class ApiClient {
 	private async extractError(res: Response): Promise<ApiError> {
 		const json = await res.json().catch(() => null);
 		return new ApiError(
-			json?.error?.code ?? 'UNKNOWN',
+			json?.error?.code ?? UNKNOWN_ERROR_CODE,
 			json?.error?.message ?? res.statusText,
 			res.status,
 		);

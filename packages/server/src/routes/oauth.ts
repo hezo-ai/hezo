@@ -8,6 +8,7 @@ import {
 import { Hono } from 'hono';
 import { trackBackground } from '../lib/background';
 import { broadcastChange, broadcastConnectorChange } from '../lib/broadcast';
+import { type FlowStep, PolledFlows } from '../lib/polled-flows';
 import { requestOrigin } from '../lib/request-origin';
 import { err, ok } from '../lib/response';
 import type { Env } from '../lib/types';
@@ -63,26 +64,12 @@ function connectionVisibleToProject(
 
 /**
  * In-flight GitHub device-flow handshakes, keyed by an opaque flow id handed
- * to the client. The device code never leaves the server. Entries are pruned
- * lazily on each start; a TTL bounds memory if a flow is abandoned.
+ * to the client. The device code never leaves the server.
  */
 interface DeviceFlowEntry {
 	deviceCode: string;
-	teamId: string;
 	projectId: string;
-	connectorId: string;
 	scopes: string[];
-	expiresAt: number;
-}
-
-const deviceFlows = new Map<string, DeviceFlowEntry>();
-const DEVICE_FLOW_TTL_MS = 15 * 60 * 1000;
-
-function pruneDeviceFlows(): void {
-	const now = Date.now();
-	for (const [id, entry] of deviceFlows) {
-		if (entry.expiresAt < now) deviceFlows.delete(id);
-	}
 }
 
 /**
@@ -94,25 +81,66 @@ function pruneDeviceFlows(): void {
  */
 interface BrokerDeviceFlowEntry {
 	deviceCode: string;
-	teamId: string;
 	projectId: string;
-	connectorId: string;
 	clientId: string;
 	clientSecret?: string;
 	tokenUrl: string;
 	scopes: string[];
 	allowedHosts: string[];
 	provider: string;
-	expiresAt: number;
 }
 
-const brokerDeviceFlows = new Map<string, BrokerDeviceFlowEntry>();
+const DEVICE_FLOW_TTL_MS = 15 * 60 * 1000;
 
-function pruneBrokerDeviceFlows(): void {
-	const now = Date.now();
-	for (const [id, entry] of brokerDeviceFlows) {
-		if (entry.expiresAt < now) brokerDeviceFlows.delete(id);
+/** How a connector device flow ended, as its poll route answers it on every ask. */
+type DeviceFlowOutcome =
+	| { ok: true; connection: { id: string; provider_account_label: string } }
+	| { ok: false; code: string; message: string; status: 400 | 503 };
+
+/** A device flow the user has not approved yet, and how long to wait before asking again. */
+interface DeviceFlowPending {
+	retryAfter: number;
+}
+
+const deviceFlowExpired = (): DeviceFlowOutcome => ({
+	ok: false,
+	code: 'DEVICE_FAILED',
+	message: 'expired_token',
+	status: 400,
+});
+
+const deviceFlows = new PolledFlows<DeviceFlowEntry, DeviceFlowOutcome, DeviceFlowPending>({
+	liveTtlMs: DEVICE_FLOW_TTL_MS,
+	expired: deviceFlowExpired,
+});
+
+const brokerDeviceFlows = new PolledFlows<
+	BrokerDeviceFlowEntry,
+	DeviceFlowOutcome,
+	DeviceFlowPending
+>({ liveTtlMs: DEVICE_FLOW_TTL_MS, expired: deviceFlowExpired });
+
+/** A device flow belongs to the team and connector that started it. */
+function deviceFlowOwner(teamId: string, connectorId: string): string {
+	return `${teamId}:${connectorId}`;
+}
+
+function unknownDeviceFlow(c: import('hono').Context<Env>): Response {
+	return err(c, 'NOT_FOUND', 'unknown or expired flow_id', 404);
+}
+
+/** Answer a device-flow poll from one step of the flow. */
+function replyDeviceFlowStep(
+	c: import('hono').Context<Env>,
+	step: FlowStep<DeviceFlowOutcome, DeviceFlowPending> | null,
+): Response {
+	if (!step) return unknownDeviceFlow(c);
+	if (!step.done) {
+		return c.json({ data: { status: 'pending', retry_after: step.pending.retryAfter } }, 202);
 	}
+	const { outcome } = step;
+	if (!outcome.ok) return err(c, outcome.code, outcome.message, outcome.status);
+	return ok(c, { status: 'success', connection: outcome.connection });
 }
 
 oauthRoutes.get('/oauth/callback', async (c) => {
@@ -758,8 +786,6 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/start', as
 	if (!capability?.deviceAuth)
 		return err(c, 'INVALID_REQUEST', 'connector does not support the device flow', 400);
 
-	pruneDeviceFlows();
-
 	const scopes = capability.scopes ?? [];
 	let started: Awaited<ReturnType<typeof startDeviceFlow>>;
 	try {
@@ -774,15 +800,11 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/start', as
 		return err(c, 'DEVICE_START_FAILED', (e as Error).message, 503);
 	}
 
-	const flowId = randomBytes(16).toString('hex');
-	deviceFlows.set(flowId, {
+	const { id: flowId } = deviceFlows.open(deviceFlowOwner(teamId, connectorId), () => ({
 		deviceCode: started.deviceCode,
-		teamId,
 		projectId: c.get('projectId') as string,
-		connectorId,
 		scopes,
-		expiresAt: Date.now() + DEVICE_FLOW_TTL_MS,
-	});
+	}));
 
 	return ok(c, {
 		flow_id: flowId,
@@ -798,6 +820,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/start', as
  * authorized; on success, finalizes the connection (token storage, connector
  * activation, provider side effects) via the same helper the OAuth callback
  * uses, so the connector ends up identical regardless of acquisition path.
+ * Once the flow ends, every later poll gets the same answer.
  */
 oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/poll', async (c) => {
 	const teamId = c.get('teamId') as string;
@@ -806,11 +829,8 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/poll', asy
 	const body = (await c.req.json().catch(() => ({}))) as { flow_id?: string };
 	const flowId = body.flow_id;
 	if (!flowId) return err(c, 'INVALID_REQUEST', 'flow_id is required', 400);
-
-	const entry = deviceFlows.get(flowId);
-	if (!entry) return err(c, 'NOT_FOUND', 'unknown or expired flow_id', 404);
-	if (entry.teamId !== teamId || entry.connectorId !== connectorId)
-		return err(c, 'FORBIDDEN', 'flow does not belong to this connector', 403);
+	const owner = deviceFlowOwner(teamId, connectorId);
+	if (!deviceFlows.read(flowId, owner)) return unknownDeviceFlow(c);
 
 	const db = c.get('db');
 	const connector = await getConnector(db, connectorId);
@@ -818,46 +838,54 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/poll', asy
 	const capability = getConnectorCapability(connector.name);
 	if (!capability?.deviceAuth)
 		return err(c, 'INVALID_REQUEST', 'connector does not support the device flow', 400);
-
 	const resolved = resolveDeviceAuth(capability.deviceAuth);
-	const result = await pollDeviceFlow({
-		tokenUrl: resolved.tokenUrl,
-		clientId: resolved.clientId,
-		deviceCode: entry.deviceCode,
-	});
-	if (result.status === 'pending') {
-		return c.json({ data: { status: 'pending', retry_after: result.retryAfter } }, 202);
-	}
-	if (result.status === 'failed') {
-		deviceFlows.delete(flowId);
-		return err(c, 'DEVICE_FAILED', result.error, 400);
-	}
 
-	deviceFlows.delete(flowId);
-
-	const scopes = result.scope ? result.scope.split(/[,\s]+/).filter(Boolean) : entry.scopes;
-	let finalized: Awaited<ReturnType<typeof finalizeConnectorConnection>>;
-	try {
-		finalized = await finalizeConnectorConnection(c, {
-			teamId,
-			projectId: entry.projectId,
-			connector,
-			capability,
-			provider: capability.id,
-			accessToken: result.accessToken,
-			scopes,
-			allowedHosts: capability.allowedHosts,
+	const step = await deviceFlows.advance(flowId, owner, async (entry) => {
+		const result = await pollDeviceFlow({
+			tokenUrl: resolved.tokenUrl,
+			clientId: resolved.clientId,
+			deviceCode: entry.deviceCode,
 		});
-	} catch (e) {
-		log.warn('device finalize failed', { connector: capability.id, error: (e as Error).message });
-		await markFailed(db, connector.id, `finalize: ${(e as Error).message}`);
-		return err(c, 'DEVICE_FINALIZE_FAILED', (e as Error).message, 503);
-	}
+		if (result.status === 'pending') {
+			return { done: false, pending: { retryAfter: result.retryAfter } };
+		}
+		if (result.status === 'failed') {
+			return {
+				done: true,
+				outcome: { ok: false, code: 'DEVICE_FAILED', message: result.error, status: 400 },
+			};
+		}
 
-	return ok(c, {
-		status: 'success',
-		connection: { id: finalized.connectionId, provider_account_label: finalized.label },
+		const scopes = result.scope ? result.scope.split(/[,\s]+/).filter(Boolean) : entry.scopes;
+		try {
+			const finalized = await finalizeConnectorConnection(c, {
+				teamId,
+				projectId: entry.projectId,
+				connector,
+				capability,
+				provider: capability.id,
+				accessToken: result.accessToken,
+				scopes,
+				allowedHosts: capability.allowedHosts,
+			});
+			return {
+				done: true,
+				outcome: {
+					ok: true,
+					connection: { id: finalized.connectionId, provider_account_label: finalized.label },
+				},
+			};
+		} catch (e) {
+			const message = (e as Error).message;
+			log.warn('device finalize failed', { connector: capability.id, error: message });
+			await markFailed(db, connector.id, `finalize: ${message}`);
+			return {
+				done: true,
+				outcome: { ok: false, code: 'DEVICE_FINALIZE_FAILED', message, status: 503 },
+			};
+		}
 	});
+	return replyDeviceFlowStep(c, step);
 });
 
 /**
@@ -906,8 +934,6 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/star
 	if (!resolved.ok) return err(c, 'INVALID_REQUEST', resolved.error, 400);
 	const descriptor = resolved.descriptor;
 
-	pruneBrokerDeviceFlows();
-
 	let started: Awaited<ReturnType<typeof startDeviceFlow>>;
 	try {
 		started = await startDeviceFlow({
@@ -923,20 +949,16 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/star
 		return err(c, 'DEVICE_START_FAILED', (e as Error).message, 503);
 	}
 
-	const flowId = randomBytes(16).toString('hex');
-	brokerDeviceFlows.set(flowId, {
+	const { id: flowId } = brokerDeviceFlows.open(deviceFlowOwner(teamId, connectorId), () => ({
 		deviceCode: started.deviceCode,
-		teamId,
 		projectId: c.get('projectId') as string,
-		connectorId,
 		clientId: descriptor.clientId,
 		clientSecret: descriptor.clientSecret,
 		tokenUrl: descriptor.tokenUrl,
 		scopes: descriptor.scopes,
 		allowedHosts: descriptor.allowedHosts,
 		provider: descriptor.provider,
-		expiresAt: Date.now() + DEVICE_FLOW_TTL_MS,
-	});
+	}));
 
 	return ok(c, {
 		flow_id: flowId,
@@ -951,7 +973,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/star
  * Poll a broker device flow. Returns 202 `pending` until the user authorizes; on
  * success stores the access + refresh tokens (client secret host-only) in an
  * `oauth_connections` row, links + activates the api connector, and wakes any
- * agent waiting on it.
+ * agent waiting on it. Once the flow ends, every later poll gets the same answer.
  */
 oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/poll', async (c) => {
 	const teamId = c.get('teamId') as string;
@@ -962,97 +984,102 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/poll
 	const body = (await c.req.json().catch(() => ({}))) as { flow_id?: string };
 	const flowId = body.flow_id;
 	if (!flowId) return err(c, 'INVALID_REQUEST', 'flow_id is required', 400);
-
-	const entry = brokerDeviceFlows.get(flowId);
-	if (!entry) return err(c, 'NOT_FOUND', 'unknown or expired flow_id', 404);
-	if (entry.teamId !== teamId || entry.connectorId !== connectorId)
-		return err(c, 'FORBIDDEN', 'flow does not belong to this connector', 403);
+	const owner = deviceFlowOwner(teamId, connectorId);
+	if (!brokerDeviceFlows.read(flowId, owner)) return unknownDeviceFlow(c);
 
 	const connector = await getConnector(db, connectorId);
 	if (!connector) return err(c, 'NOT_FOUND', 'connector not found', 404);
 
-	const result = await pollDeviceFlow({
-		tokenUrl: entry.tokenUrl,
-		clientId: entry.clientId,
-		clientSecret: entry.clientSecret,
-		deviceCode: entry.deviceCode,
-	});
-	if (result.status === 'pending') {
-		return c.json({ data: { status: 'pending', retry_after: result.retryAfter } }, 202);
-	}
-	if (result.status === 'failed') {
-		brokerDeviceFlows.delete(flowId);
-		return err(c, 'DEVICE_FAILED', result.error, 400);
-	}
-
-	brokerDeviceFlows.delete(flowId);
-
-	const scopes = result.scope ? result.scope.split(/[,\s]+/).filter(Boolean) : entry.scopes;
-	// Prefer the api connector's own allowed_hosts (that IS where the agent sends
-	// requests), so the surfaced api_auth.allowed_hosts and the access secret's
-	// allowed_hosts stay identical; fall back to the descriptor's hosts.
-	const cfgHosts = Array.isArray((connector.config as { allowed_hosts?: unknown }).allowed_hosts)
-		? ((connector.config as { allowed_hosts?: unknown[] }).allowed_hosts ?? []).filter(
-				(h): h is string => typeof h === 'string' && h.trim().length > 0,
-			)
-		: [];
-	const allowedHosts = cfgHosts.length > 0 ? cfgHosts : entry.allowedHosts;
-
-	let conn: Awaited<ReturnType<typeof createConnection>>;
-	try {
-		conn = await createConnection(
-			{ db, masterKeyManager },
-			{
-				provider: entry.provider,
-				providerAccountId: `${entry.provider}:${connector.name}`,
-				providerAccountLabel: connector.display_name ?? connector.name,
-				accessToken: result.accessToken,
-				refreshToken: result.refreshToken,
-				scopes,
-				expiresAt: result.expiresAt ?? null,
-				allowedHosts,
-				projectId: entry.projectId,
-				clientSecret: entry.clientSecret,
-				metadata: {
-					connector_id: connector.id,
-					token_url: entry.tokenUrl,
-					client_id: entry.clientId,
-				},
-			},
-		);
-	} catch (e) {
-		log.warn('broker device finalize failed', {
-			connector: connectorId,
-			error: (e as Error).message,
+	const step = await brokerDeviceFlows.advance(flowId, owner, async (entry) => {
+		const result = await pollDeviceFlow({
+			tokenUrl: entry.tokenUrl,
+			clientId: entry.clientId,
+			clientSecret: entry.clientSecret,
+			deviceCode: entry.deviceCode,
 		});
-		return err(c, 'DEVICE_FINALIZE_FAILED', (e as Error).message, 503);
-	}
+		if (result.status === 'pending') {
+			return { done: false, pending: { retryAfter: result.retryAfter } };
+		}
+		if (result.status === 'failed') {
+			return {
+				done: true,
+				outcome: { ok: false, code: 'DEVICE_FAILED', message: result.error, status: 400 },
+			};
+		}
 
-	await db.query(
-		`UPDATE mcp_connections
-		 SET oauth_connection_id = $1, activated_at = COALESCE(activated_at, now()),
-		     revoked_at = NULL, auth_error = NULL, updated_at = now()
-		 WHERE id = $2`,
-		[conn.id, connector.id],
-	);
+		const scopes = result.scope ? result.scope.split(/[,\s]+/).filter(Boolean) : entry.scopes;
+		// Prefer the api connector's own allowed_hosts (that IS where the agent sends
+		// requests), so the surfaced api_auth.allowed_hosts and the access secret's
+		// allowed_hosts stay identical; fall back to the descriptor's hosts.
+		const cfgHosts = Array.isArray((connector.config as { allowed_hosts?: unknown }).allowed_hosts)
+			? ((connector.config as { allowed_hosts?: unknown[] }).allowed_hosts ?? []).filter(
+					(h): h is string => typeof h === 'string' && h.trim().length > 0,
+				)
+			: [];
+		const allowedHosts = cfgHosts.length > 0 ? cfgHosts : entry.allowedHosts;
 
-	broadcastConnectorChange(c, { teamId, projectId: entry.projectId }, 'UPDATE', {
-		id: connector.id,
-		oauth_connection_id: conn.id,
-		status: 'active',
+		// The device code is spent from here on, so every failure below settles
+		// the flow rather than leaving it for a poll that would ask again.
+		try {
+			const conn = await createConnection(
+				{ db, masterKeyManager },
+				{
+					provider: entry.provider,
+					providerAccountId: `${entry.provider}:${connector.name}`,
+					providerAccountLabel: connector.display_name ?? connector.name,
+					accessToken: result.accessToken,
+					refreshToken: result.refreshToken,
+					scopes,
+					expiresAt: result.expiresAt ?? null,
+					allowedHosts,
+					projectId: entry.projectId,
+					clientSecret: entry.clientSecret,
+					metadata: {
+						connector_id: connector.id,
+						token_url: entry.tokenUrl,
+						client_id: entry.clientId,
+					},
+				},
+			);
+
+			await db.query(
+				`UPDATE mcp_connections
+					 SET oauth_connection_id = $1, activated_at = COALESCE(activated_at, now()),
+					     revoked_at = NULL, auth_error = NULL, updated_at = now()
+					 WHERE id = $2`,
+				[conn.id, connector.id],
+			);
+
+			broadcastConnectorChange(c, { teamId, projectId: entry.projectId }, 'UPDATE', {
+				id: connector.id,
+				oauth_connection_id: conn.id,
+				status: 'active',
+			});
+			broadcastChange(c, wsRoom.team(teamId), 'oauth_connections', 'INSERT', {
+				id: conn.id,
+				provider: conn.provider,
+				provider_account_label: conn.providerAccountLabel,
+			});
+
+			await fireCredentialProvidedWakeup(db, connector);
+
+			return {
+				done: true,
+				outcome: {
+					ok: true,
+					connection: { id: conn.id, provider_account_label: conn.providerAccountLabel },
+				},
+			};
+		} catch (e) {
+			const message = (e as Error).message;
+			log.warn('broker device finalize failed', { connector: connectorId, error: message });
+			return {
+				done: true,
+				outcome: { ok: false, code: 'DEVICE_FINALIZE_FAILED', message, status: 503 },
+			};
+		}
 	});
-	broadcastChange(c, wsRoom.team(teamId), 'oauth_connections', 'INSERT', {
-		id: conn.id,
-		provider: conn.provider,
-		provider_account_label: conn.providerAccountLabel,
-	});
-
-	await fireCredentialProvidedWakeup(db, connector);
-
-	return ok(c, {
-		status: 'success',
-		connection: { id: conn.id, provider_account_label: conn.providerAccountLabel },
-	});
+	return replyDeviceFlowStep(c, step);
 });
 
 function inferAllowedHosts(resourceUrl: string | undefined, tokenUrl: string): string[] {

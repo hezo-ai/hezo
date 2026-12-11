@@ -11,12 +11,14 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
 	type DeviceFlowStart,
 	type DeviceFlowSuccess,
+	devicePollDelayMs,
 	type OAuthProviderDescriptor,
 	pollBrokerDeviceFlow,
 	useBrokerDeviceStart,
 	useOAuthProviders,
 } from '../hooks/use-oauth-connections';
 import { useI18n } from '../lib/i18n';
+import { pollFlow } from '../lib/poll-flow';
 import { Button } from './ui/button';
 import { type DeviceCodeState, DeviceCodeSteps } from './ui/device-code-steps';
 
@@ -133,25 +135,19 @@ export function ConnectorOAuthBrokerForm({
 		if (!deviceFlow) return;
 		stopRef.current = false;
 
-		(async () => {
-			while (!stopRef.current) {
-				try {
-					const result = await pollBrokerDeviceFlow(projectId, connectorId, deviceFlow.flow_id);
-					if (result.status === 'success') {
-						onSuccessRef.current?.(result.connection);
-						setDeviceFlow(null);
-						return;
-					}
-					await new Promise((r) =>
-						setTimeout(r, Math.max(2000, (result.retry_after ?? deviceFlow.interval) * 1000)),
-					);
-				} catch (e) {
-					setErrorMessage((e as Error).message);
-					setDeviceFlow(null);
-					return;
-				}
-			}
-		})();
+		pollFlow({
+			poll: () => pollBrokerDeviceFlow(projectId, connectorId, deviceFlow.flow_id),
+			stopped: () => stopRef.current,
+			onAnswer: (result) => {
+				if (result.status === 'pending') return devicePollDelayMs(result, deviceFlow.interval);
+				onSuccessRef.current?.(result.connection);
+				setDeviceFlow(null);
+				return null;
+			},
+		}).catch((e: Error) => {
+			setErrorMessage(e.message);
+			setDeviceFlow(null);
+		});
 
 		return () => {
 			stopRef.current = true;
