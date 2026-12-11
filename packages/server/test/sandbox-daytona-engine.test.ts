@@ -916,6 +916,97 @@ describe('DaytonaEngine settles a transition before returning', () => {
 	});
 });
 
+/** A create wait that runs out in milliseconds rather than twenty minutes. */
+const FAST_CREATE_WAIT = { timeoutMs: 60, pollMs: 2, maxPollMs: 5 };
+
+describe('DaytonaEngine waits for a new sandbox to be running', () => {
+	/**
+	 * A provider whose new sandbox walks through `states`, one per look, and then
+	 * stays on the last. Every command records the state it found the sandbox in,
+	 * because a command sent to a sandbox that is not running is the failure this
+	 * guards against: the toolbox answers 404 and the run names the wrong thing.
+	 */
+	function buildingApi(states: string[], errorReason?: string) {
+		const queue = [...states];
+		const sandbox: DaytonaSandbox = {
+			id: 'sbx-new',
+			state: 'creating',
+			labels: {},
+			toolboxProxyUrl: 'https://proxy.test/toolbox',
+		};
+		const ranIn: string[] = [];
+		let gone = false;
+		const { api } = fakeApi({
+			createSandbox: async () => sandbox,
+			getSandbox: async () => {
+				const next = queue.shift();
+				if (next === 'gone') gone = true;
+				else if (next) sandbox.state = next;
+				if (sandbox.state === 'build_failed' || sandbox.state === 'error') {
+					sandbox.errorReason = errorReason;
+				}
+				return gone ? null : sandbox;
+			},
+			execute: async () => {
+				ranIn.push(sandbox.state);
+				return { exitCode: 0, output: '' };
+			},
+		});
+		return { api, ranIn };
+	}
+
+	function create(api: DaytonaApi) {
+		return new DaytonaEngine(
+			api,
+			FAST_STOP_WAIT,
+			FAST_START_WAIT,
+			FAST_CREATE_WAIT,
+		).createContainer('c', CONFIG);
+	}
+
+	it('waits through an image build and runs nothing until the sandbox is running', async () => {
+		const { api, ranIn } = buildingApi([
+			'pending_build',
+			'building_snapshot',
+			'building_snapshot',
+			'creating',
+			'starting',
+			'started',
+		]);
+		await expect(create(api)).resolves.toMatchObject({ Id: 'sbx-new' });
+		expect(ranIn.length).toBeGreaterThan(0);
+		expect(ranIn.every((state) => state === 'started')).toBe(true);
+	});
+
+	it('fails a create still building when the wait runs out, naming the state', async () => {
+		const { api, ranIn } = buildingApi(['building_snapshot']);
+		await expect(create(api)).rejects.toThrow(
+			/sbx-new did not come up after it was created: it was still not running .*last state "building_snapshot"/,
+		);
+		expect(ranIn).toEqual([]);
+	});
+
+	it("fails a create whose build failed, naming Daytona's reason", async () => {
+		const { api, ranIn } = buildingApi(['pending_build', 'build_failed'], 'manifest unknown');
+		await expect(create(api)).rejects.toThrow(
+			/sbx-new did not come up after it was created: it failed .*"build_failed".*reason: manifest unknown/,
+		);
+		expect(ranIn).toEqual([]);
+	});
+
+	it('fails a create whose sandbox came to rest without starting', async () => {
+		const { api, ranIn } = buildingApi(['creating', 'stopped']);
+		await expect(create(api)).rejects.toThrow(/came to rest without starting .*"stopped"/);
+		expect(ranIn).toEqual([]);
+	});
+
+	it('fails a create whose sandbox disappeared', async () => {
+		const { api, ranIn } = buildingApi(['creating', 'gone']);
+		await expect(create(api)).rejects.toThrow(/it disappeared \(last state "gone"/);
+		expect(ranIn).toEqual([]);
+	});
+});
+
 /** Start confirmation that judges a start dropped in milliseconds rather than seconds. */
 const FAST_START_WAIT = { dropGraceMs: 20, timeoutMs: 2_000, pollMs: 5 };
 

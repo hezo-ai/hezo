@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { DEFAULT_CONTAINER_DISK_GB, DEFAULT_CONTAINER_VCPU } from '@hezo/shared';
+import {
+	DEFAULT_CONTAINER_DISK_GB,
+	DEFAULT_CONTAINER_VCPU,
+	managedBuildDockerfile,
+} from '@hezo/shared';
 import { trackBackground } from '../../../lib/background';
 import { logger } from '../../../logger';
 import { ContainerUnreachableError } from '../errors';
@@ -241,6 +245,12 @@ export class DaytonaEngine implements ContainerEngine {
 			timeoutMs: SETTLE_TIMEOUT_MS,
 			pollMs: SETTLE_POLL_MS,
 		},
+		/** The same, for a new sandbox coming up; see {@link CREATE_WAIT_TIMEOUT_MS}. */
+		private readonly createWait: { timeoutMs: number; pollMs: number; maxPollMs: number } = {
+			timeoutMs: CREATE_WAIT_TIMEOUT_MS,
+			pollMs: SETTLE_POLL_MS,
+			maxPollMs: CREATE_POLL_MAX_MS,
+		},
 	) {}
 
 	// ---- lifecycle ---------------------------------------------------------
@@ -294,7 +304,7 @@ export class DaytonaEngine implements ContainerEngine {
 		const image = await resolveDigestPinnedRef(config.Image);
 
 		const sandbox = await this.createSandboxOrExplainQuota({
-			dockerfileContent: `FROM ${image}\n`,
+			dockerfileContent: managedBuildDockerfile(image),
 			// The *requested* image is recorded, not the resolved digest, so
 			// `inspectContainer().Config.Image` answers the same question it
 			// answers on Docker.
@@ -316,7 +326,7 @@ export class DaytonaEngine implements ContainerEngine {
 		// rather than at every call site: without it the caller's first
 		// `inspectContainer` reads `Running: false` on a sandbox that is merely
 		// coming up, and the container-death path fails the run out from under it.
-		await this.settle(sandbox.id);
+		await this.waitForCreate(sandbox.id);
 		// Docker's binds bring the run directories into existence as a side effect
 		// of create; a managed sandbox has no binds, so the same postcondition -
 		// "after createContainer, every declared mount target exists" - has to be
@@ -377,10 +387,51 @@ export class DaytonaEngine implements ContainerEngine {
 			if (outcome.kind !== 'dropped') break;
 		}
 		throw new Error(
-			`Daytona sandbox ${containerId} did not start (last state "${last?.state ?? 'gone'}", ` +
-				`desired "${last?.desiredState ?? 'unknown'}"${last?.errorReason ? `, reason: ${last.errorReason}` : ''}). ` +
+			`Daytona sandbox ${containerId} did not start (${describeLastState(last)}). ` +
 				'Check the sandbox in the Daytona dashboard, and the account quota if it will not start there either.',
 		);
+	}
+
+	/**
+	 * Wait, bounded, for a sandbox create has accepted to come up.
+	 *
+	 * Resolves only once the sandbox is `started`. Every command after create
+	 * goes through the sandbox's toolbox, which answers `404 SANDBOX_NOT_FOUND`
+	 * for a sandbox that is not running, so going on from any other state hands
+	 * the caller an error naming the wrong thing. A failed build, a sandbox that
+	 * stopped or vanished, and a wait that runs out each fail the create naming
+	 * the sandbox, its last state and the provider's reason, and nothing is run
+	 * in it.
+	 *
+	 * Polled quickly at first, because a warm create is up in under a second, and
+	 * less often as the wait grows, because a cold one builds the image first.
+	 */
+	private async waitForCreate(sandboxId: string): Promise<void> {
+		const { timeoutMs, pollMs, maxPollMs } = this.createWait;
+		const deadline = Date.now() + timeoutMs;
+		let interval = pollMs;
+		for (;;) {
+			const sandbox = await this.fetch(sandboxId, { refresh: true });
+			if (sandbox && isRunning(sandbox.state)) return;
+			const why = !sandbox
+				? 'it disappeared'
+				: isFailed(sandbox.state)
+					? 'it failed'
+					: isSettled(sandbox.state)
+						? 'it came to rest without starting'
+						: Date.now() >= deadline
+							? `it was still not running after ${Math.round(timeoutMs / 60_000)} minutes`
+							: null;
+			if (why) {
+				throw new Error(
+					`Daytona sandbox ${sandboxId} did not come up after it was created: ${why} ` +
+						`(${describeLastState(sandbox)}). A first sandbox from a new agent image waits ` +
+						'while Daytona builds that image; check the sandbox in the Daytona dashboard.',
+				);
+			}
+			await new Promise((resolve) => setTimeout(resolve, interval));
+			interval = Math.min(interval * 2, maxPollMs);
+		}
 	}
 
 	/**
@@ -997,13 +1048,28 @@ function shQuote(s: string): string {
 const DAYTONA_IDLE_STOP_MIN = 10;
 
 /**
- * How long a lifecycle call waits for the sandbox to reach a resting state, and
- * how often it asks. Generous because a *cold* create builds the image (~31s
- * measured) while a warm one settles in well under a second; the poll is only
- * paid while something is actually in flight.
+ * How long a start or stop waits for the sandbox to reach a resting state, and
+ * how often it asks. A warm transition settles in about a second; the poll is
+ * only paid while something is actually in flight. A create has its own, longer
+ * bound, because it can include building the image.
  */
 const SETTLE_TIMEOUT_MS = 180_000;
 const SETTLE_POLL_MS = 500;
+
+/**
+ * How long a new sandbox may take to come up, and the longest gap between two
+ * looks at it.
+ *
+ * A warm create is up in under a second, but the first create from a new agent
+ * image waits while Daytona builds that image. Measured on the hosted fleet on
+ * the day a release moved the image: four first sandboxes took between 7.6 and
+ * 8.3 minutes to start, and a fifth was still building after 20. An earlier
+ * incident outlasted a three-minute bound twice in a row. Twenty minutes is more
+ * than twice the slowest build that finished, so a create that runs out is one
+ * Daytona is not going to finish, and its error says so.
+ */
+const CREATE_WAIT_TIMEOUT_MS = 20 * 60_000;
+const CREATE_POLL_MAX_MS = 5_000;
 
 /**
  * How many times a start is asked for before `startContainer` gives up.
@@ -1034,6 +1100,12 @@ const START_DROP_GRACE_MS = 5_000;
  */
 const STOP_WAIT_TIMEOUT_MS = 5 * 60_000;
 const STOP_WAIT_POLL_MS = 2_000;
+
+/** A sandbox's last known state, desired state and provider reason, for an error message. */
+function describeLastState(sandbox: DaytonaSandbox | null): string {
+	const reason = sandbox?.errorReason ? `, reason: ${sandbox.errorReason}` : '';
+	return `last state "${sandbox?.state ?? 'gone'}", desired "${sandbox?.desiredState ?? 'unknown'}"${reason}`;
+}
 
 function isRunning(state: string): boolean {
 	return state === 'started';

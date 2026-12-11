@@ -1,3 +1,4 @@
+import { fetchImageDigest, parseImageRef, pinnedImageRef } from '@hezo/shared';
 import { logger } from '../../logger';
 import { MANAGED_AGENT_BASE_IMAGE } from '../image-registry';
 import { SandboxImageNotPullableError } from './errors';
@@ -35,65 +36,7 @@ const CACHE_MAX = 64;
 
 const cache = new Map<string, { ref: string; expiresAt: number }>();
 
-/** Manifest types to accept, widest first - a multi-arch index is the normal case. */
-const MANIFEST_ACCEPT = [
-	'application/vnd.oci.image.index.v1+json',
-	'application/vnd.docker.distribution.manifest.list.v2+json',
-	'application/vnd.oci.image.manifest.v1+json',
-	'application/vnd.docker.distribution.manifest.v2+json',
-].join(',');
-
-const REGISTRY_TIMEOUT_MS = 15_000;
-
-export interface ParsedImageRef {
-	registry: string;
-	/** Repository path as the registry API wants it, e.g. `hezo-ai/agent-base`. */
-	repository: string;
-	tag: string;
-	/** Present when the reference was already digest-pinned. */
-	digest?: string;
-}
-
-/**
- * Split an image reference into registry, repository and tag/digest.
- *
- * The awkward case is telling a registry host from the first path segment:
- * `hezo/agent-base` is Docker Hub's `library`-adjacent form, while
- * `ghcr.io/hezo-ai/agent-base` names a host. A dot, a colon or the literal
- * `localhost` in the first segment is the conventional signal, and it is what
- * every registry client uses.
- */
-export function parseImageRef(ref: string): ParsedImageRef {
-	const at = ref.indexOf('@');
-	const digest = at === -1 ? undefined : ref.slice(at + 1);
-	const withoutDigest = at === -1 ? ref : ref.slice(0, at);
-
-	const slash = withoutDigest.indexOf('/');
-	const first = slash === -1 ? '' : withoutDigest.slice(0, slash);
-	const hasHost = first.includes('.') || first.includes(':') || first === 'localhost';
-	const registry = hasHost ? first : 'docker.io';
-	let remainder = hasHost ? withoutDigest.slice(slash + 1) : withoutDigest;
-
-	// A colon after the last slash is the tag; one before it is a host port.
-	const lastSlash = remainder.lastIndexOf('/');
-	const colon = remainder.indexOf(':', lastSlash + 1);
-	let tag = 'latest';
-	if (colon !== -1) {
-		tag = remainder.slice(colon + 1);
-		remainder = remainder.slice(0, colon);
-	}
-	// Docker Hub's official images live under `library/`.
-	const repository =
-		registry === 'docker.io' && !remainder.includes('/') ? `library/${remainder}` : remainder;
-
-	return { registry, repository, tag, digest };
-}
-
-/** `<registry>/<repository>@<digest>`, in the form a `FROM` line takes. */
-function pinnedRef(parsed: ParsedImageRef, digest: string): string {
-	const host = parsed.registry === 'docker.io' ? 'docker.io' : parsed.registry;
-	return `${host}/${parsed.repository}@${digest}`;
-}
+export { fetchAnonymousToken, type ParsedImageRef, parseImageRef } from '@hezo/shared';
 
 /**
  * Resolve `ref` to a digest-pinned reference, or return it unchanged when that
@@ -134,9 +77,9 @@ export async function resolveDigestPinnedRef(ref: string): Promise<string> {
 	if (hit && hit.expiresAt > now) return hit.ref;
 
 	try {
-		const digest = await fetchManifestDigest(parsed);
+		const digest = await fetchImageDigest(parsed);
 		if (!digest) throw new Error('registry returned no digest');
-		const resolved = pinnedRef(parsed, digest);
+		const resolved = pinnedImageRef(parsed, digest);
 		if (cache.size >= CACHE_MAX) {
 			const oldest = cache.keys().next();
 			if (!oldest.done) cache.delete(oldest.value);
@@ -157,60 +100,4 @@ export async function resolveDigestPinnedRef(ref: string): Promise<string> {
 /** Test hook: the cache is process-lifetime otherwise, which would leak between cases. */
 export function clearImageDigestCache(): void {
 	cache.clear();
-}
-
-/**
- * HEAD the manifest and read `Docker-Content-Digest`.
- *
- * HEAD rather than GET because the digest is a header - the body is the whole
- * manifest and is never needed. A registry that wants auth answers 401 with a
- * `WWW-Authenticate: Bearer` challenge naming a token endpoint; fetching an
- * anonymous token from it and retrying is the standard flow, and is what makes
- * this work against a public GHCR or Docker Hub image with no credentials.
- */
-async function fetchManifestDigest(parsed: ParsedImageRef): Promise<string | null> {
-	const host = parsed.registry === 'docker.io' ? 'registry-1.docker.io' : parsed.registry;
-	const url = `https://${host}/v2/${parsed.repository}/manifests/${encodeURIComponent(parsed.tag)}`;
-	const headers: Record<string, string> = { Accept: MANIFEST_ACCEPT };
-
-	let res = await fetch(url, {
-		method: 'HEAD',
-		headers,
-		signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
-	});
-	if (res.status === 401) {
-		const token = await fetchAnonymousToken(res.headers.get('www-authenticate'));
-		if (!token) throw new Error('registry requires credentials');
-		headers.Authorization = `Bearer ${token}`;
-		res = await fetch(url, {
-			method: 'HEAD',
-			headers,
-			signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
-		});
-	}
-	if (!res.ok) throw new Error(`registry answered ${res.status}`);
-	return res.headers.get('docker-content-digest');
-}
-
-/**
- * Exchange a `WWW-Authenticate: Bearer realm="…",service="…",scope="…"`
- * challenge for an anonymous pull token. Returns null when the challenge names
- * no realm, which means there is no anonymous path in.
- */
-export async function fetchAnonymousToken(challenge: string | null): Promise<string | null> {
-	if (!challenge) return null;
-	const params = new Map<string, string>();
-	for (const m of challenge.matchAll(/(\w+)="([^"]*)"/g)) params.set(m[1], m[2]);
-	const realm = params.get('realm');
-	if (!realm) return null;
-
-	const url = new URL(realm);
-	for (const key of ['service', 'scope']) {
-		const value = params.get(key);
-		if (value) url.searchParams.set(key, value);
-	}
-	const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
-	if (!res.ok) return null;
-	const body = (await res.json()) as { token?: string; access_token?: string };
-	return body.token ?? body.access_token ?? null;
 }

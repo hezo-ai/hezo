@@ -2068,6 +2068,19 @@ grace counts as a dropped start and is asked again, up to `DAYTONA_START_ATTEMPT
 never honoured, or one that lands in a failed state, rejects with an error naming the sandbox
 and its state rather than returning as if it had started.
 
+**A create is confirmed the same way.** `createContainer` resolves only once the new sandbox
+reads `started`; the first command after it goes through the toolbox, which answers `404
+SANDBOX_NOT_FOUND` for a sandbox that is not running, so a create that went on from a build
+state failed its run naming a 404 instead of the build. A failed build, a sandbox that comes
+to rest without starting or vanishes, and a wait past `CREATE_WAIT_TIMEOUT_MS` each reject
+naming the sandbox, its last state and Daytona's `errorReason`, with nothing run in it. The
+bound is long because the first create from a new agent image waits while Daytona builds that
+image, which measured 7.6 to 8.3 minutes on the hosted fleet the day a release moved the
+image; the poll starts at half a second and backs off to five. The digest lookup, the pinned
+reference and the build text live in `@hezo/shared` (`image-ref.ts`), so a hosted control
+plane can render the same build text and have Daytona prepare the image before an instance
+asks for it.
+
 **A transient gateway failure is retried inside the client, not surfaced.** Daytona's front
 door answers a bare nginx `502 Bad Gateway` from time to time, and the first non-2xx used to
 be final at every call site — so one blip during a create settle (which polls twice a second
