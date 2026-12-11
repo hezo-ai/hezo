@@ -1,6 +1,6 @@
 {
 	"name": "@hezo/shared",
-	"version": "0.84.4",
+	"version": "0.84.5",
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts"

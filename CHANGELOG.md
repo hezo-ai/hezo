@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.84.5 - 2026-12-11
+
+### Bug Fixes
+
+- **containers:** start work in a new Daytona container only once it runs ([#1239](https://github.com/hezo-ai/hezo/pull/1239))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.84.4...0.84.5
+
 ## 0.84.4 - 2026-12-11
 
 ### Bug Fixes
