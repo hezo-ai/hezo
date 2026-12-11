@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.84.4 - 2026-12-11
+
+### Bug Fixes
+
+- **connections:** stop a finished sign-in reading as lost ([#1237](https://github.com/hezo-ai/hezo/pull/1237))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.84.3...0.84.4
+
 ## 0.84.3 - 2026-11-20
 
 ### Documentation
