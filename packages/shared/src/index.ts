@@ -15,6 +15,7 @@ export * from './documents/learned-rules.js';
 export * from './documents/summary-details.js';
 export * from './documents/text.js';
 export * from './i18n/format.js';
+export * from './image-ref.js';
 export * from './marketplace.js';
 export * from './mcp/connector-status.js';
 export * from './mcp/method-access.js';

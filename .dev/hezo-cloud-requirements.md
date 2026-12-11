@@ -63,7 +63,7 @@ together from H24 on.
 | ~~H46~~ | ~~`MultiSelect` searches what the caller supplies, and shows the chosen as tags~~ | the operator's one-off email picking people out of every account | **done** |
 | ~~H47~~ | ~~`policy.pinned.purchasedContainerHours`: the bought share of the pinned allowance~~ | a Budget page that does not call bought hours a per-period allowance | **done** |
 | **H49** | A spent hours allowance is a hard stop: no run onto a warm container, work in flight handed back, every container retired | a pinned allowance a busy instance cannot run hours past | **done**, changes self-hosted behaviour |
-| **H50** | A new Daytona container is running before anything runs in it | a run whose failure names the sandbox's state, not a toolbox 404 | open; changes self-hosted behaviour on Daytona |
+| **H50** | A new Daytona container is running before anything runs in it | a run whose failure names the sandbox's state, not a toolbox 404 | **done**, changes self-hosted behaviour on Daytona |
 
 `H1 → H3`; `H2 → H3`; `H4 → H5`; `H3 → H5`. **H9, H14, H15 and H16 are
 independent** of the SSO chain and of each other.
@@ -1157,7 +1157,16 @@ Starter instance ran six hours past a 30-hour pin in one afternoon.
 - **What the plane can rely on:** at most about a minute of uptime past the pin,
   plus the stop itself, rather than the length of the tenant's queue.
 
-## H50 — a new Daytona container is running before anything runs in it
+## H50 — a new Daytona container is running before anything runs in it *(done)*
+
+**Shipped:** `createContainer` waits for `started` for up to twenty minutes,
+backing off from half a second to five, and fails naming the sandbox, its last
+state and Daytona's `errorReason` on a failed build, a sandbox that comes to rest
+or vanishes, or a wait that runs out; nothing is run in it first. The bound comes
+from 2026-12-11, when a release moved the agent image: four first sandboxes took
+7.6 to 8.3 minutes to start and a fifth was still building after twenty. The
+image name, digest lookup and build text moved to `@hezo/shared` so the plane can
+have Daytona build a new image before any instance asks for it.
 
 **Two runs on a hosted instance failed on a sandbox Daytona was still
 building.** On 2026-11-20 two runs in one project, queued at 00:00:01 and

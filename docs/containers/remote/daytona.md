@@ -57,8 +57,12 @@ binds first for your plan.
 
 ## Startup time
 
-**The first sandbox for a project takes about half a minute** because Daytona builds the
-image; later ones start in a few seconds.
+**A sandbox usually starts in a few seconds.** The first one after a new release of the
+agent image takes longer, because Daytona has to build that image first. That has taken
+anywhere from half a minute to about eight minutes. While it builds, the Containers page
+shows the project as Starting. Hezo waits up to twenty minutes for the sandbox to start and
+sends it nothing before then. If it still has not started, or the build fails, the run fails
+with a message that names the sandbox, the state it got stuck in, and Daytona's reason.
 
 The build is cached on the text of the Dockerfile Hezo sends rather than on an image tag,
 which is why Hezo pins the image by digest. A tag would be byte-identical forever and

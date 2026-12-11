@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PUBLISHED_AGENT_BASE_IMAGE } from '@hezo/shared';
 import { runtimeConfig } from '../config/runtime';
 import { logger } from '../logger';
 import { HEZO_VERSION, IS_PACKAGED_BUILD } from '../version';
@@ -21,13 +22,7 @@ interface LocalImageSpec {
  */
 export const MANAGED_AGENT_BASE_IMAGE = 'hezo/agent-base:latest';
 
-/**
- * Registry repo the agent-base image is published to by
- * `.github/workflows/release-publish.yml` (each release pushes both
- * `<repo>:<version>` and `<repo>:latest`). The server pulls `<repo>:latest`
- * anonymously, so the GHCR package must be public.
- */
-export const AGENT_BASE_GHCR_REPO = 'ghcr.io/hezo-ai/agent-base';
+export { AGENT_BASE_GHCR_REPO } from '@hezo/shared';
 
 /**
  * Build spec (Dockerfile + context, relative to the repo root or the extracted
@@ -93,7 +88,7 @@ export function publishedAgentBaseRef(
 ): string | null {
 	const override = overrideImage?.trim();
 	if (override) return override;
-	return packaged ? `${AGENT_BASE_GHCR_REPO}:latest` : null;
+	return packaged ? PUBLISHED_AGENT_BASE_IMAGE : null;
 }
 
 /**
