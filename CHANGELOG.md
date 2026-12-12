@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.85.0 - 2026-12-12
+
+### Features
+
+- **otlp:** export run telemetry to an OpenTelemetry collector ([#1233](https://github.com/hezo-ai/hezo/pull/1233))
+
+### Bug Fixes
+
+- **credentials:** replace a stored secret from the request card, and reconnect local connectors ([#1241](https://github.com/hezo-ai/hezo/pull/1241))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.84.5...0.85.0
+
 ## 0.84.5 - 2026-12-11
 
 ### Bug Fixes
