@@ -4,6 +4,7 @@ import {
 	computeScopeStatus,
 	createGitHubRepo,
 	type FetchFn,
+	GitHubApiError,
 	listAccessibleRepos,
 	listUserOrgs,
 	parseGitHubUrl,
@@ -159,11 +160,43 @@ describe('listUserOrgs', () => {
 		expect(orgs.find((o) => o.login === 'acme')?.is_personal).toBe(false);
 	});
 
-	it('returns an empty list when the token is invalid', async () => {
+	it('follows the next-page links until every org is listed', async () => {
+		const many = Array.from({ length: 150 }, (_, i) => ({
+			login: `paged-org-${i}`,
+			avatar_url: '',
+		}));
+		sim.seed({
+			token: 'gho_orgs_paged',
+			user: { id: 10, login: 'paged-me', avatar_url: '', email: null },
+			orgs: many,
+		});
+		const orgs = await listUserOrgs('gho_orgs_paged');
+		expect(orgs).toHaveLength(151);
+		expect(orgs.at(-1)?.login).toBe('paged-org-149');
+	});
+
+	it("throws with GitHub's status and message when the org list is refused", async () => {
+		sim.seed({
+			token: 'gho_orgs_refused',
+			user: { id: 13, login: 'refused-me', avatar_url: '', email: null },
+			orgs: [{ login: 'hidden', avatar_url: '' }],
+			orgsFailure: { status: 403, message: 'Missing read:org scope' },
+		});
+		try {
+			const err = await listUserOrgs('gho_orgs_refused').catch((e: unknown) => e);
+			expect(err).toBeInstanceOf(GitHubApiError);
+			expect((err as GitHubApiError).status).toBe(403);
+			expect((err as Error).message).toContain('Missing read:org scope');
+		} finally {
+			sim.seed({ orgsFailure: null });
+		}
+	});
+
+	it('throws when the token itself is rejected, rather than listing nothing', async () => {
 		sim.seed({ token: 'gho_valid', orgs: [] });
-		const orgs = await listUserOrgs('gho_invalid');
-		// fetchAuthenticatedUser → null (no personal), /user/orgs → 401 → personal only ([]).
-		expect(orgs).toEqual([]);
+		const err = await listUserOrgs('gho_invalid').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(GitHubApiError);
+		expect((err as GitHubApiError).status).toBe(401);
 	});
 });
 
@@ -221,6 +254,40 @@ describe('listAccessibleRepos', () => {
 		});
 		const repos = await listAccessibleRepos('acme', undefined, 'gho_org_repos');
 		expect(repos.map((r) => r.full_name)).toEqual(['acme/orgrepo']);
+	});
+
+	it('searches past the first page, and lists only the first page without a query', async () => {
+		const repos = Array.from({ length: 250 }, (_, i) => ({
+			id: 5000 + i,
+			name: i === 240 ? 'ancient-service' : `repo-${i}`,
+			full_name: `bigorg/${i === 240 ? 'ancient-service' : `repo-${i}`}`,
+			owner: { login: 'bigorg' },
+			private: false,
+			default_branch: 'main',
+			clone_url: '',
+			ssh_url: '',
+		}));
+		sim.seed({
+			token: 'gho_big_org',
+			user: { id: 14, login: 'big-member', avatar_url: '', email: null },
+			repos,
+		});
+		const found = await listAccessibleRepos('bigorg', 'ancient', 'gho_big_org');
+		expect(found.map((r) => r.full_name)).toEqual(['bigorg/ancient-service']);
+
+		const firstPage = await listAccessibleRepos('bigorg', undefined, 'gho_big_org');
+		expect(firstPage).toHaveLength(50);
+		expect(firstPage[0].name).toBe('repo-0');
+	});
+
+	it('throws when the token is rejected, rather than listing no repos', async () => {
+		sim.seed({
+			token: 'gho_repos_refused',
+			user: { id: 15, login: 'refused-dev', avatar_url: '', email: null },
+			repos: [],
+		});
+		const err = await listAccessibleRepos('dev', undefined, 'gho_wrong').catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(GitHubApiError);
 	});
 });
 
@@ -305,10 +372,11 @@ describe('registerAuthKey', () => {
 
 describe('createGitHubRepo error path', () => {
 	it('throws when the API rejects with a non-422 status', async () => {
-		// A bad token → 401 from the sim's create endpoint → thrown error (not already_exists).
+		// A bad token is refused at the account lookup, before any create is tried,
+		// and surfaces as GitHub's own 401 rather than as already_exists.
 		sim.seed({ token: 'gho_valid_create', repos: [] });
 		await expect(createGitHubRepo('whoever', 'x', true, 'gho_bad_create')).rejects.toThrow(
-			/Failed to create GitHub repo \(401\)/,
+			/GitHub answered 401 for \/user/,
 		);
 	});
 });

@@ -28,6 +28,15 @@ badge. Subsequent
 repositories reuse that connection, and the same connection is what authenticates clones,
 fetches and pushes.
 
+If an organization you belong to is missing from the **Owner** list when you link or create
+a repository, it has most likely not approved the GitHub app that Hezo signs in with. New
+GitHub organizations restrict third-party apps by default, and GitHub then hides the
+organization from that app as if you were not a member. Open
+[Authorized OAuth Apps](https://github.com/settings/applications) on GitHub and select the
+app. If you own the organization, press **Grant** next to it; otherwise press **Request** to
+ask its owners. Hezo asks GitHub again when you switch to **Link existing** or return to the
+Hezo tab.
+
 When you link or create a repository, Hezo records it right away and prepares the
 checkout **in the background** - starting the project's workspace and cloning the
 repository can take a few minutes the first time. The repository shows **"Setting up…"**

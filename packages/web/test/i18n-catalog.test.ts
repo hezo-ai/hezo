@@ -127,6 +127,10 @@ describe('message catalogs', () => {
 		// "Database" is the ordinary word in Italian and Dutch; the rest differ
 		// (Datenbank, Base de datos, Base de données, Baza danych, Databas, ...).
 		'settings.database.title': ['it', 'nl'],
+		// "Repository" is the word these four already write in `repoSetup.blockedOne`
+		// (GitHub-Repository, repository GitHub, GitHub-repository); the others
+		// differ (Repositorio, Dépôt, Repozytorium, リポジトリ, ...).
+		'repoPicker.repository': ['de', 'it', 'nl', 'sv'],
 		'nav.documents': ['fr'],
 		'nav.home': ['it'],
 		'theme.system': ['de', 'sv'],
