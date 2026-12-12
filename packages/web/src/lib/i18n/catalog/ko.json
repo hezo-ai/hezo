@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "팀: 선택하지 않았어요. 하나 제안해 주세요.",
 	"chat.planProject.team.template": "선택한 팀: {team} (저장된 팀 유형)",
 	"chat.queue.hint": "답변이 끝나면 전송됩니다",
+	"chat.queue.sendNow": "지금 전송",
+	"chat.queue.sendNowHint": "지금 전송 - 현재 답변을 중단합니다",
 	"chat.queue.upNext": "다음 차례",
 	"chat.rail.maximize": "채팅 최대화",
 	"chat.rail.resize": "채팅 너비 조절",

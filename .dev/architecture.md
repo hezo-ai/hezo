@@ -1510,9 +1510,13 @@ prompt therefore sees every queued message — N separate turns would yield N re
 answering stale context. The route (`parseMessageBatch`) accepts the single-message shape too, so
 external channel ingest is unchanged; `MAX_BATCH_MESSAGES` caps a batch at 20. **Interrupting is
 the deliberate path**: holding the send button past `LONG_PRESS_MS` (`use-long-press.ts`), or
-⌘/Ctrl+Enter, posts immediately, and the existing interrupt above does the rest server-side. It is
-only offered while a reply is actually running (`streaming && !sending`) — during the pre-flight
-window there is no turn to abort, so the control queues and says so.
+⌘/Ctrl+Enter, posts immediately, and the existing interrupt above does the rest server-side. The
+queue's own **Send now** dispatches the whole queue through the same batched send the idle flush
+uses, so it interrupts the same way. All three are only offered while a reply is actually running
+(`streaming && !sending`) — during the pre-flight window there is no turn to abort, so the
+control queues and says so. Interrupting is stop-and-restart on every runtime: the abort ends the
+in-container CLI by its exec scope marker, the container goes back to the pool, and the next turn
+is a fresh exec. No runtime takes input into a running turn.
 
 **Automatic, agent-driven chat memory.** Each turn's prompt carries the agent's **long-term
 memory** (`chat_memories`, one markdown row per member, with prior content kept in

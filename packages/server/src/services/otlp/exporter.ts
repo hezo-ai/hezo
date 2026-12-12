@@ -781,6 +781,9 @@ class NativeOtlpExporter implements OtlpExporterHandle {
 	 * drops the batch, counts it and lets the caller continue with the next one.
 	 */
 	private handleSendResult(result: SendResult, batchLength: number): boolean {
+		// A stop aborts the request in flight on purpose and discards the queue, so
+		// whatever that request returned is neither a failure nor a delivery.
+		if (this.stopped) return false;
 		if (result.ok) {
 			this.lastFlushAt = new Date().toISOString();
 			this.retryAt = 0;

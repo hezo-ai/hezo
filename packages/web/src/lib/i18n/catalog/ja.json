@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "チーム: 選んでいません。提案してください。",
 	"chat.planProject.team.template": "選んだチーム: {team}（保存したチームタイプ）",
 	"chat.queue.hint": "返信が完了すると送信されます",
+	"chat.queue.sendNow": "今すぐ送信",
+	"chat.queue.sendNowHint": "今すぐ送信 - 現在の返信を停止します",
 	"chat.queue.upNext": "次に送信",
 	"chat.rail.maximize": "チャットを最大化",
 	"chat.rail.resize": "チャットの幅を変更",

@@ -184,6 +184,7 @@ export function ChatSurface({
 		queue,
 		enqueue,
 		dequeue,
+		sendQueueNow,
 		toolActivity,
 		participants,
 		pendingTurns,
@@ -340,7 +341,7 @@ export function ChatSurface({
 	const buttonHint = !busy
 		? 'Send message'
 		: armed
-			? 'Send now - stops the current reply'
+			? t('chat.queue.sendNowHint')
 			: !canInterrupt
 				? t('chat.composer.queueHint')
 				: coarsePointer
@@ -514,7 +515,13 @@ export function ChatSurface({
 								))}
 							</div>
 						)}
-						{queue.length > 0 && <QueuedMessages queue={queue} onRemove={dequeue} />}
+						{queue.length > 0 && (
+							<QueuedMessages
+								queue={queue}
+								onRemove={dequeue}
+								onSendNow={canInterrupt ? sendQueueNow : undefined}
+							/>
+						)}
 						{suggestedReplies && suggestedReplies.length > 0 && (
 							<div
 								className="flex flex-wrap justify-end gap-1.5"
@@ -713,7 +720,7 @@ export function ChatSurface({
 										) : armed ? (
 											<>
 												<StepForward className="h-3.5 w-3.5" />
-												Send now
+												{t('chat.queue.sendNow')}
 											</>
 										) : (
 											<>
@@ -796,24 +803,43 @@ export function channelDisplayName(channel: string): string {
 /**
  * Messages parked for the next turn, rendered at the tail of the thread exactly
  * where they will land. Dashed and violet: clearly the operator's own voice,
- * clearly not sent yet.
+ * clearly not sent yet. With `onSendNow`, the whole queue can go out at once,
+ * stopping the reply in progress.
  */
 function QueuedMessages({
 	queue,
 	onRemove,
+	onSendNow,
 }: {
 	queue: readonly import('../../hooks/use-chat').QueuedChatMessage[];
 	onRemove: (id: string) => void;
+	onSendNow?: () => void;
 }) {
 	const { t } = useI18n();
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="chat-queue">
-			<span className="text-eyebrow self-end px-1 text-purple-soft-fg">
-				{t('chat.queue.upNext')}{' '}
-				<span className="font-normal normal-case tracking-normal text-text-3">
-					{t('chat.queue.hint')}
+			<div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1">
+				<span className="text-eyebrow text-purple-soft-fg">
+					{t('chat.queue.upNext')}{' '}
+					<span className="font-normal normal-case tracking-normal text-text-3">
+						{t('chat.queue.hint')}
+					</span>
 				</span>
-			</span>
+				{onSendNow && (
+					<Tooltip content={t('chat.queue.sendNowHint')} side="top">
+						<button
+							type="button"
+							onClick={onSendNow}
+							aria-label={t('chat.queue.sendNowHint')}
+							data-testid="chat-queue-send-now"
+							className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent-solid px-3 text-[11px] font-semibold uppercase tracking-wide text-accent-solid-fg transition-colors hover:bg-accent-hover"
+						>
+							<StepForward className="h-3.5 w-3.5" />
+							{t('chat.queue.sendNow')}
+						</button>
+					</Tooltip>
+				)}
+			</div>
 			{queue.map((m) => (
 				<div key={m.id} className="flex items-center justify-end gap-1.5">
 					<button

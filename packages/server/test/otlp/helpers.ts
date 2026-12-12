@@ -209,13 +209,17 @@ export async function seedRun(
 	return id;
 }
 
-/** Wait until `predicate` holds, polling briefly. Fails rather than hanging. */
+/**
+ * Wait until `predicate` holds, polling briefly. Fails rather than hanging: the
+ * deadline is on the monotonic clock, so a test that freezes `Date` still fails
+ * at its limit.
+ */
 export async function waitFor(
 	predicate: () => boolean | Promise<boolean>,
 	timeoutMs = 5000,
 ): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
+	const deadline = performance.now() + timeoutMs;
+	while (performance.now() < deadline) {
 		if (await predicate()) return;
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}

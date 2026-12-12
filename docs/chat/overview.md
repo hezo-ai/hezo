@@ -140,6 +140,8 @@ agent is working, the send button changes to **Queue**:
 - **When the reply finishes**, everything you queued is sent together, and the agent
   answers all of it in one go rather than replying to your first message before it
   has seen the rest.
+- **Don't want to wait?** Tap **Send now** on the "Up next" line. The current reply
+  stops, and everything you queued is sent together straight away.
 
 ### Cutting in
 
@@ -152,6 +154,11 @@ something else. Interrupting takes a deliberate action:
   early, or drag your finger or cursor off the button, and nothing is interrupted.
 - **Or press Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) for the same thing
   from the keyboard.
+- **Or tap Send now** above your queued messages to cut in with those instead.
+
+Stopping a reply ends only the agent's work on that reply. The container it ran in
+keeps running and goes back to the project's pool, so the new answer usually starts
+in it straight away.
 
 Anything already queued stays queued behind the message you cut in with. The queue
 lives in your browser, per room, and does not survive a page reload.

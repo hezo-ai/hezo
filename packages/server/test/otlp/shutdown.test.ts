@@ -9,6 +9,7 @@ import {
 	seedWorld,
 	startExporter,
 	startFakeCollector,
+	waitFor,
 } from './helpers';
 
 function spanRecord(world: Awaited<ReturnType<typeof seedWorld>>, runId: string) {
@@ -79,6 +80,29 @@ describe('OTLP shutdown flush', () => {
 			}
 			expect(collector.requests.map((r) => r.body).join('\n')).toContain('shutdown_timeout');
 		} finally {
+			await exporter.stop();
+		}
+	});
+
+	it('stopping mid-send settles the request without recording a failure', async () => {
+		let releaseReply: (() => void) | undefined;
+		collector = await startFakeCollector(async () => {
+			await new Promise<void>((resolve) => {
+				releaseReply = resolve;
+			});
+			return { status: 200 };
+		});
+		const world = await seedWorld(ctx, 'stop');
+		const exporter = await startExporter(ctx, otlpConfig(collector.endpoint));
+		try {
+			exporter.emitRunFinished(spanRecord(world, crypto.randomUUID()));
+			await waitFor(() => releaseReply !== undefined, 10_000);
+
+			// The stop aborts the held request; that abort is the stop working.
+			await exporter.stop();
+			expect((exporter.status() as { lastError: string | null }).lastError).toBeNull();
+		} finally {
+			releaseReply?.();
 			await exporter.stop();
 		}
 	});

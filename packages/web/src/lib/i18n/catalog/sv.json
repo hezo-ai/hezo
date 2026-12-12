@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "Team: jag valde inget. Föreslå gärna ett.",
 	"chat.planProject.team.template": "Valt team: {team} (en sparad teamtyp)",
 	"chat.queue.hint": "skickas när svaret är klart",
+	"chat.queue.sendNow": "Skicka nu",
+	"chat.queue.sendNowHint": "Skicka nu - stoppar det pågående svaret",
 	"chat.queue.upNext": "Härnäst",
 	"chat.rail.maximize": "Maximera chatten",
 	"chat.rail.resize": "Ändra chattens bredd",
