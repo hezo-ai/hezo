@@ -167,6 +167,11 @@ server calls out, scoped to that API's host. Because connections are scoped per 
 (below), each project supplies its own key for the same tool without them ever colliding -
 each project's credential just gets its own name.
 
+The credential shows under the connector's **Settings**. To change the key, edit it on the
+Credentials page, or paste a new value when the agent asks for it again. A local server has
+no **API key** button because it reads its key from that credential. If you disconnect a
+local server, **Connect** brings it back.
+
 ## How agents reach connector tools
 
 Agents do not carry a connector's tools in their tool list. They reach them through a
@@ -411,8 +416,9 @@ the same kind of server you can still tell their credentials apart at a glance.
 
 Both pages show the link between the two:
 
-- Under each connector, in its **Settings** section, the **credential** it uses - click it to
-  jump to that credential on the Credentials page.
+- Under each connector, in its **Settings** section, the **credentials** it uses: a key you
+  attached, the token from signing in, or a stored credential that its settings name by
+  placeholder. Click one to jump to it on the Credentials page.
 - Under each credential (**Settings → Credentials**), the **connectors** that use it - click
   one to jump to it on the Connectors page.
 

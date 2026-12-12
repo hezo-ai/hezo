@@ -194,6 +194,17 @@ export const SAAS_CREDENTIALED_SQL = `(
 )`;
 
 /**
+ * The vault secret names a connector's own settings reference through
+ * `__HEZO_SECRET_*__` placeholders, as a SQL text array: a hosted server's
+ * header, or the env and args of a local server. Those secrets are credentials
+ * the connector uses alongside a pasted key or an OAuth token. Correlated on the
+ * connector row aliased `<alias>`; it reads only that row, so a query compares a
+ * secret's name against it with `= ANY(...)` and keeps the name index.
+ */
+export const connectorSecretNamesSql = (alias: string): string =>
+	`ARRAY(SELECT m[1] FROM regexp_matches(${alias}.config::text, '${PLACEHOLDER_PROBE}(${SECRET_NAME_BODY})__', 'g') AS m)`;
+
+/**
  * Load MCP connections exposed to an agent run. Scoped to the run's project: its
  * own connectors plus global ("all projects") ones. When a project and a global
  * connector share a name, the project's own wins (it shadows the global) — the

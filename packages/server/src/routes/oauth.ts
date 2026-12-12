@@ -19,6 +19,7 @@ import {
 	type ConnectorRow,
 	fireCredentialProvidedWakeup,
 	getConnector,
+	getProjectConnector,
 	linkedReposByConnection,
 	markActive,
 	markFailed,
@@ -380,7 +381,9 @@ async function startConnectorAuthCode(
 	const db = c.get('db');
 	const masterKeyManager = c.get('masterKeyManager');
 
-	let connector = await getConnector(db, connectorId);
+	let connector = opts.projectId
+		? await getProjectConnector(db, connectorId, opts.projectId)
+		: await getConnector(db, connectorId);
 	if (!connector)
 		return { kind: 'error', code: 'NOT_FOUND', message: 'connector not found', status: 404 };
 	// Clicking Connect on a revoked connector restores it in place for a fresh
@@ -388,7 +391,8 @@ async function startConnectorAuthCode(
 	// (old token/key cleared, activation reset) without recreating the connector.
 	// The cached DCR registration in `config` survives, so the DCR walk below
 	// reuses it. Broadcast the flip out of 'revoked' so the row updates live.
-	if (connector.revoked_at) {
+	const wasRevoked = connector.revoked_at !== null;
+	if (wasRevoked) {
 		connector = (await restoreRevokedConnector(db, connector.id)) ?? connector;
 		if (opts.teamId) {
 			broadcastConnectorChange(c, { teamId: opts.teamId, projectId: opts.projectId }, 'UPDATE', {
@@ -397,7 +401,12 @@ async function startConnectorAuthCode(
 			});
 		}
 	}
-	if (connector.kind !== 'saas')
+	// A local server starts inside the run container and reads its credentials
+	// from its own settings, so it has no sign-in: restoring a disconnected one is
+	// all Connect does.
+	if (connector.kind === ConnectorTransport.Local && wasRevoked)
+		return { kind: 'no_oauth', reason: 'a local server needs no sign-in' };
+	if (connector.kind !== ConnectorTransport.Saas)
 		return {
 			kind: 'error',
 			code: 'INVALID_REQUEST',
@@ -780,7 +789,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/start', as
 	const connectorId = c.req.param('connectorId');
 	const db = c.get('db');
 
-	const connector = await getConnector(db, connectorId);
+	const connector = await getProjectConnector(db, connectorId, c.get('projectId') as string);
 	if (!connector) return err(c, 'NOT_FOUND', 'connector not found', 404);
 	const capability = getConnectorCapability(connector.name);
 	if (!capability?.deviceAuth)
@@ -833,7 +842,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/device/poll', asy
 	if (!deviceFlows.read(flowId, owner)) return unknownDeviceFlow(c);
 
 	const db = c.get('db');
-	const connector = await getConnector(db, connectorId);
+	const connector = await getProjectConnector(db, connectorId, c.get('projectId') as string);
 	if (!connector) return err(c, 'NOT_FOUND', 'connector not found', 404);
 	const capability = getConnectorCapability(connector.name);
 	if (!capability?.deviceAuth)
@@ -904,7 +913,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/star
 	const connectorId = c.req.param('connectorId');
 	const db = c.get('db');
 
-	const connector = await getConnector(db, connectorId);
+	const connector = await getProjectConnector(db, connectorId, c.get('projectId') as string);
 	if (!connector) return err(c, 'NOT_FOUND', 'connector not found', 404);
 	if (connector.kind !== ConnectorTransport.Api)
 		return err(c, 'INVALID_REQUEST', 'OAuth device broker applies to api connectors', 400);
@@ -987,7 +996,7 @@ oauthRoutes.post('/projects/:projectId/connectors/:connectorId/oauth-device/poll
 	const owner = deviceFlowOwner(teamId, connectorId);
 	if (!brokerDeviceFlows.read(flowId, owner)) return unknownDeviceFlow(c);
 
-	const connector = await getConnector(db, connectorId);
+	const connector = await getProjectConnector(db, connectorId, c.get('projectId') as string);
 	if (!connector) return err(c, 'NOT_FOUND', 'connector not found', 404);
 
 	const step = await brokerDeviceFlows.advance(flowId, owner, async (entry) => {

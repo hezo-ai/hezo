@@ -388,6 +388,24 @@ export async function getConnector(db: Db, connectorId: string): Promise<Connect
 }
 
 /**
+ * A connector as one project sees it: the project's own rows plus global ones.
+ * A project-scoped route resolves the connector it acts on through this, so an
+ * id belonging to another project reads as not found.
+ */
+export async function getProjectConnector(
+	db: Db,
+	connectorId: string,
+	projectId: string,
+): Promise<ConnectorRow | null> {
+	const result = await db.query<ConnectorRow>(
+		`SELECT ${CONNECTOR_COLS} FROM mcp_connections
+		 WHERE id = $1 AND (project_id = $2 OR project_id IS NULL)`,
+		[connectorId, projectId],
+	);
+	return result.rows[0] ?? null;
+}
+
+/**
  * The repos riding a connector's OAuth connection, across every project of one
  * team.
  *
