@@ -832,10 +832,9 @@ function QueuedMessages({
 							onClick={onSendNow}
 							aria-label={t('chat.queue.sendNowHint')}
 							data-testid="chat-queue-send-now"
-							className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent-solid px-3 text-[11px] font-semibold uppercase tracking-wide text-accent-solid-fg transition-colors hover:bg-accent-hover"
+							className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-solid text-accent-solid-fg transition-colors hover:bg-accent-hover"
 						>
 							<StepForward className="h-3.5 w-3.5" />
-							{t('chat.queue.sendNow')}
 						</button>
 					</Tooltip>
 				)}
