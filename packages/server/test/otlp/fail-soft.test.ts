@@ -77,7 +77,14 @@ describe('OTLP fail-soft', () => {
 			// The background flush interval drives the retries; a manual flush
 			// would spend its budget and drop the queued span if the backoff has
 			// not elapsed yet.
-			await waitFor(() => accepted(collector as FakeCollector, runId).length === 1, 15_000);
+			// The collector marks a request accepted before the exporter has read the
+			// reply, so also wait for the exporter to clear the earlier refusal.
+			await waitFor(
+				() =>
+					accepted(collector as FakeCollector, runId).length === 1 &&
+					(exporter.status() as { lastError: string | null }).lastError === null,
+				15_000,
+			);
 			const status = exporter.status();
 			expect(status.state).toBe('ready');
 			expect(status).toMatchObject({ lastError: null, dropped: 0 });
@@ -166,6 +173,13 @@ describe('OTLP fail-soft', () => {
 			try {
 				exporter.emitRunFinished(spanRecord(world, runId));
 				await waitFor(() => traceRequests(collector as FakeCollector).length >= 1, 10_000);
+				// The collector records a request before answering it, so wait for the
+				// exporter to have handled the 503 too. Its retry time must be set against
+				// the unmoved clock: set after the jump, the frozen clock never reaches it.
+				await waitFor(
+					() => (exporter.status() as { lastError: string | null }).lastError !== null,
+					10_000,
+				);
 				vi.setSystemTime(Date.now() + 6 * 60 * 1000);
 				failing = false;
 				await waitFor(() => allBodies(collector as FakeCollector).includes('stale'), 10_000);
