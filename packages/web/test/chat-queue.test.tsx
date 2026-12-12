@@ -6,11 +6,11 @@ import { fireEvent, waitFor } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { renderApp } from './helpers/render';
 
-// Queue-and-interrupt in the CEO chatbox. The harness builds the backend without a
-// ChatSessionManager (chat endpoints 503) and stubs WebSocket, so these seed the
-// conversation cache `useChat` reads from to put the thread into a streaming state,
-// then drive the composer. Everything asserted here is DOM + local queue state, so
-// it belongs in the component tier rather than Playwright.
+// Queue-and-interrupt in the CEO chatbox. The harness stubs WebSocket, so no server
+// reply ever streams back; these seed the conversation cache `useChat` reads from
+// to put the thread into a streaming state, then drive the composer. Everything
+// asserted here is DOM, local queue state and the request that leaves, so it
+// belongs in the component tier rather than Playwright.
 
 const now = () => new Date().toISOString();
 
@@ -152,6 +152,81 @@ test('the queue flushes as one send when the reply settles', async () => {
 			],
 		});
 	} finally {
+		globalThis.fetch = realFetch;
+	}
+});
+
+test('Send now on the queue sends it at once as one turn, and only once', async () => {
+	const { findByTestId, getByTestId, queryByTestId, user } = await openChatMidReply();
+
+	const input = (await findByTestId('chat-input')) as HTMLTextAreaElement;
+	await user.type(input, 'first queued{Enter}');
+	await user.type(input, 'second queued{Enter}');
+	await user.type(input, 'still typing');
+
+	const sends: unknown[] = [];
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit) => {
+		const url = typeof req === 'string' ? req : req.toString();
+		if (url.includes('/api/chat/messages') && init?.method === 'POST') {
+			sends.push(JSON.parse(String(init.body)));
+		}
+		return realFetch(req, init);
+	}) as typeof fetch;
+
+	try {
+		// Mid-reply, without waiting for it to settle: the send is what the server
+		// turns into an interrupt of the reply in flight.
+		await user.click(getByTestId('chat-queue-send-now'));
+		await waitFor(() => expect(queryByTestId('chat-queue')).toBeNull());
+		await waitFor(() => expect(sends).toHaveLength(1));
+		expect(sends[0]).toMatchObject({
+			messages: [
+				{ text: 'first queued', attachment_ids: [] },
+				{ text: 'second queued', attachment_ids: [] },
+			],
+		});
+		// The draft in the composer is not part of the queue and stays put.
+		expect(input.value).toBe('still typing');
+
+		// The reply settling afterwards finds nothing left to flush: once the room
+		// is idle (the button is a plain send again), still only the one request.
+		settleReply();
+		await waitFor(() => expect(getByTestId('chat-send').dataset.mode).toBe('send'));
+		expect(sends).toHaveLength(1);
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+});
+
+test('Send now is not offered while a send is still on its way', async () => {
+	const { findByTestId, queryByTestId, user } = await openChatMidReply();
+
+	// Hold the cut-in send open, so the room is sending rather than streaming.
+	let release: (() => void) | undefined;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (req: RequestInfo | URL, init?: RequestInit) => {
+		const url = typeof req === 'string' ? req : req.toString();
+		if (url.includes('/api/chat/messages') && init?.method === 'POST') {
+			await new Promise<void>((r) => {
+				release = r;
+			});
+		}
+		return realFetch(req, init);
+	}) as typeof fetch;
+
+	try {
+		const input = (await findByTestId('chat-input')) as HTMLTextAreaElement;
+		await user.type(input, 'stop, do this instead');
+		fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+		await waitFor(() => expect(release).toBeDefined());
+
+		await user.type(input, 'and then this{Enter}');
+		await findByTestId('chat-queued-message');
+		// Nothing is streaming yet to interrupt; the queue goes out after the reply.
+		expect(queryByTestId('chat-queue-send-now')).toBeNull();
+	} finally {
+		release?.();
 		globalThis.fetch = realFetch;
 	}
 });

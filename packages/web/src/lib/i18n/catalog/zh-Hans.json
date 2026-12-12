@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "团队：我没有选择。请推荐一个。",
 	"chat.planProject.team.template": "我选择的团队：{team}（已保存的团队类型）",
 	"chat.queue.hint": "回复完成后发送",
+	"chat.queue.sendNow": "立即发送",
+	"chat.queue.sendNowHint": "立即发送 - 停止当前回复",
 	"chat.queue.upNext": "接下来",
 	"chat.rail.maximize": "最大化聊天",
 	"chat.rail.resize": "调整聊天宽度",

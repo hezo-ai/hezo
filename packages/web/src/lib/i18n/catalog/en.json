@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "Team: I did not pick one. Please suggest one.",
 	"chat.planProject.team.template": "Team I picked: {team} (a saved team type)",
 	"chat.queue.hint": "sends when the reply finishes",
+	"chat.queue.sendNow": "Send now",
+	"chat.queue.sendNowHint": "Send now - stops the current reply",
 	"chat.queue.upNext": "Up next",
 	"chat.rail.maximize": "Maximize chat",
 	"chat.rail.resize": "Resize chat",

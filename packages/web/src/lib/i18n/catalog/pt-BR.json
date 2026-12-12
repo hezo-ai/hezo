@@ -374,6 +374,8 @@
 	"chat.planProject.team.none": "Equipe: não escolhi nenhuma. Sugira uma, por favor.",
 	"chat.planProject.team.template": "Equipe escolhida: {team} (um tipo de equipe salvo)",
 	"chat.queue.hint": "enviado quando a resposta terminar",
+	"chat.queue.sendNow": "Enviar agora",
+	"chat.queue.sendNowHint": "Enviar agora - interrompe a resposta atual",
 	"chat.queue.upNext": "A seguir",
 	"chat.rail.maximize": "Maximizar o chat",
 	"chat.rail.resize": "Redimensionar o chat",

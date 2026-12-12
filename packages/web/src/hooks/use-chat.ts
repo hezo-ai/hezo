@@ -884,12 +884,11 @@ export function useChat(active: boolean, room: ChatRoom = CEO_ROOM) {
 		}));
 	};
 
-	// Flush the queue as one turn the moment the room goes idle — after a reply
-	// completes, fails, or is interrupted, so a parked message is never lost to a
-	// turn that went wrong.
+	// Send the whole queue as one turn, in order. While a reply is streaming the
+	// server treats the send as an interrupt, exactly like `send`.
 	const flushingRef = useRef(false);
-	useEffect(() => {
-		if (streaming || sending || queue.length === 0 || flushingRef.current) return;
+	const dispatchQueue = useCallback(() => {
+		if (queue.length === 0 || flushingRef.current) return;
 		flushingRef.current = true;
 		setQueues((prev) => ({ ...prev, [queueKey]: [] }));
 		sendBatch(queue.map((m) => ({ text: m.text, attachments: m.attachments })))
@@ -897,7 +896,15 @@ export function useChat(active: boolean, room: ChatRoom = CEO_ROOM) {
 			.finally(() => {
 				flushingRef.current = false;
 			});
-	}, [streaming, sending, queue, queueKey, sendBatch]);
+	}, [queue, queueKey, sendBatch]);
+
+	// Flush the queue the moment the room goes idle — after a reply completes,
+	// fails, or is interrupted, so a parked message is never lost to a turn that
+	// went wrong.
+	useEffect(() => {
+		if (streaming || sending) return;
+		dispatchQueue();
+	}, [streaming, sending, dispatchQueue]);
 
 	return {
 		messages,
@@ -913,10 +920,12 @@ export function useChat(active: boolean, room: ChatRoom = CEO_ROOM) {
 				? toolActivity.tool
 				: null,
 		loaded: !query.isPending,
-		// Messages parked for the next turn, plus the two ways to change that queue.
+		// Messages parked for the next turn, the two ways to change that queue, and
+		// sending it now (an interrupt while a reply streams).
 		queue,
 		enqueue,
 		dequeue,
+		sendQueueNow: dispatchQueue,
 		// The server-resolved id of the active conversation (null for a fresh DM
 		// that has never been written to).
 		conversationId: query.data?.conversation_id ?? undefined,

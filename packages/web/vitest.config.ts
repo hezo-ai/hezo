@@ -72,6 +72,7 @@ export default defineConfig({
 			HEZO_AGENTS_DIR: resolve(ROOT, 'agents'),
 			HEZO_SKILLS_DIR: resolve(ROOT, 'skills'),
 			HEZO_MARKETPLACE_DIR: resolve(ROOT, 'marketplace'),
+			HEZO_DOCS_DIR: resolve(ROOT, 'docs'),
 			HEZO_E2E_SKIP_COHERENCE_REVIEW: '1',
 			HEZO_SKIP_DOCKER: '1',
 			SKIP_AI_KEY_VALIDATION: '1',
