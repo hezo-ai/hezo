@@ -320,9 +320,7 @@ describe('fulfill-credential endpoint', () => {
 		expect(last.payload.task_id).toBe(taskId);
 	});
 
-	it('refuses to overwrite a secret that already exists under the requested name', async () => {
-		// The agent picks the name, so a name already in use is a different
-		// credential's row: the write waits for the person to say "replace it".
+	it('replaces the value of a secret that already exists under the requested name', async () => {
 		const created = (await callRequestCredential({
 			project: projectId,
 			task_id: taskId,
@@ -331,44 +329,96 @@ describe('fulfill-credential endpoint', () => {
 			instructions: 'the same name again',
 			allowed_hosts: ['elsewhere.example.com'],
 		})) as { comment_id: string };
+		const standing = await db.query<{ id: string }>('SELECT id FROM secrets WHERE name = $1', [
+			'FULFILL_TEST_KEY',
+		]);
 
 		const res = await app.request(
 			`/api/projects/${projectSlug}/tasks/${taskId}/comments/${created.comment_id}/fulfill-credential`,
 			{
 				method: 'POST',
 				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-				body: JSON.stringify({ value: 'sk-other-value' }),
+				body: JSON.stringify({ value: 'sk-replacement' }),
 			},
 		);
-		expect(res.status).toBe(409);
-		expect((await res.json()).error.message).toContain('already exists');
+		expect(res.status).toBe(200);
+		expect((await res.json()).data.secret_id).toBe(standing.rows[0].id);
 
-		// The standing secret keeps its value and its hosts.
-		const before = await db.query<{ allowed_hosts: string[]; encrypted_value: string }>(
+		// The value is replaced in place, and the request card cannot move the
+		// stored hosts when the person sends none.
+		const after = await db.query<{ allowed_hosts: string[]; encrypted_value: string }>(
 			'SELECT allowed_hosts, encrypted_value FROM secrets WHERE name = $1',
 			['FULFILL_TEST_KEY'],
 		);
 		const key = masterKeyManager.getKey();
 		if (!key) throw new Error('no master key');
-		expect(before.rows[0].allowed_hosts).toEqual(['api.example.com']);
-		expect(decrypt(before.rows[0].encrypted_value, key)).toBe('sk-secret-value-123');
+		expect(after.rows).toHaveLength(1);
+		expect(after.rows[0].allowed_hosts).toEqual(['api.example.com']);
+		expect(decrypt(after.rows[0].encrypted_value, key)).toBe('sk-replacement');
+	});
 
-		// Replacing on purpose works, and the request card cannot move the hosts.
-		const replaced = await app.request(
+	it('takes the hosts the person sends when replacing a stored secret', async () => {
+		const created = (await callRequestCredential({
+			project: projectId,
+			task_id: taskId,
+			name: 'FULFILL_TEST_KEY',
+			kind: 'api_key',
+			instructions: 'replace and rescope',
+			allowed_hosts: ['api.example.com'],
+		})) as { comment_id: string };
+
+		const res = await app.request(
 			`/api/projects/${projectSlug}/tasks/${taskId}/comments/${created.comment_id}/fulfill-credential`,
 			{
 				method: 'POST',
 				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
-				body: JSON.stringify({ value: 'sk-replacement', replace_existing: true }),
+				body: JSON.stringify({ value: 'sk-rescoped', allowed_hosts: ['api2.example.com'] }),
 			},
 		);
-		expect(replaced.status).toBe(200);
+		expect(res.status).toBe(200);
 		const after = await db.query<{ allowed_hosts: string[]; encrypted_value: string }>(
 			'SELECT allowed_hosts, encrypted_value FROM secrets WHERE name = $1',
 			['FULFILL_TEST_KEY'],
 		);
-		expect(after.rows[0].allowed_hosts).toEqual(['api.example.com']);
-		expect(decrypt(after.rows[0].encrypted_value, key)).toBe('sk-replacement');
+		const key = masterKeyManager.getKey();
+		if (!key) throw new Error('no master key');
+		expect(after.rows[0].allowed_hosts).toEqual(['api2.example.com']);
+		expect(decrypt(after.rows[0].encrypted_value, key)).toBe('sk-rescoped');
+	});
+
+	it('leaves a stored secret untouched when a confirmation reuses its name', async () => {
+		const created = (await callRequestCredential({
+			project: projectId,
+			task_id: taskId,
+			name: 'FULFILL_TEST_KEY',
+			kind: 'other',
+			instructions: 'confirm only',
+			confirmation_text: 'Is the key still valid?',
+		})) as { comment_id: string };
+		const before = await db.query<{ id: string; encrypted_value: string; updated_at: string }>(
+			'SELECT id, encrypted_value, updated_at::text FROM secrets WHERE name = $1',
+			['FULFILL_TEST_KEY'],
+		);
+
+		const res = await app.request(
+			`/api/projects/${projectSlug}/tasks/${taskId}/comments/${created.comment_id}/fulfill-credential`,
+			{
+				method: 'POST',
+				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+				body: JSON.stringify({ confirmed: true }),
+			},
+		);
+		expect(res.status).toBe(200);
+		expect((await res.json()).data.secret_id).toBe(before.rows[0].id);
+
+		const after = await db.query<{ encrypted_value: string; updated_at: string }>(
+			'SELECT encrypted_value, updated_at::text FROM secrets WHERE name = $1',
+			['FULFILL_TEST_KEY'],
+		);
+		expect(after.rows[0]).toEqual({
+			encrypted_value: before.rows[0].encrypted_value,
+			updated_at: before.rows[0].updated_at,
+		});
 	});
 
 	it('rejects fulfilling the same comment twice', async () => {

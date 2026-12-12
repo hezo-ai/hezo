@@ -589,10 +589,15 @@ function ConnectorRow({ connector, projectId, focused, focusRef }: ConnectorRowP
 		}
 		authStart.mutate(connector.id, {
 			onSuccess: ({ auth_url }) => {
-				// A null auth_url means the server advertises no OAuth (public /
-				// header-authenticated) — not an error: point the user at the API key.
+				// A null auth_url means there is no sign-in - not an error. A local
+				// server is connected once restored; a hosted one that advertises no
+				// OAuth (public / header-authenticated) takes the API key instead.
 				if (!auth_url) {
-					setInfo("This MCP server doesn't advertise OAuth - connect it with the API key option.");
+					if (connector.kind !== 'local') {
+						setInfo(
+							"This MCP server doesn't advertise OAuth - connect it with the API key option.",
+						);
+					}
 					return;
 				}
 				const popup = window.open(auth_url, 'hezo-connect', 'width=600,height=720');

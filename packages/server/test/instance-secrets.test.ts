@@ -286,4 +286,66 @@ describe('credential ↔ connector relationships', () => {
 		});
 		expect(allowed.status).toBe(200);
 	});
+
+	it('links a local connector to the stored secrets its settings name by placeholder', async () => {
+		const named = await createSecret({
+			name: 'REL_ENV_KEY',
+			value: 'v',
+			allowed_hosts: ['api.rel.example'],
+		});
+		const namedId = (await named.json()).data.id as string;
+		// Shares the named secret's prefix, so only an exact name match links it.
+		const lookalike = await createSecret({
+			name: 'REL_ENV_KEY_OTHER',
+			value: 'v',
+			allowed_hosts: ['api.rel.example'],
+		});
+		const lookalikeId = (await lookalike.json()).data.id as string;
+		const conn = await db.query<{ id: string }>(
+			`INSERT INTO mcp_connections (name, kind, config, install_status, revoked_at)
+			 VALUES ('rel-local', 'local', $1::jsonb, 'installed', now())
+			 RETURNING id`,
+			[
+				JSON.stringify({
+					command: 'rel-mcp',
+					args: ['--token', '__HEZO_SECRET_REL_UNSTORED__'],
+					env: { REL_API_KEY: '__HEZO_SECRET_REL_ENV_KEY__' },
+				}),
+			],
+		);
+		const connectorId = conn.rows[0].id;
+
+		const connectors = await app.request('/api/connectors?per_page=100', {
+			headers: authHeader(token),
+		});
+		const row = ((await connectors.json()).data as { id: string; credentials: unknown[] }[]).find(
+			(c) => c.id === connectorId,
+		);
+		expect(row?.credentials).toEqual([{ id: namedId, name: 'REL_ENV_KEY' }]);
+
+		const credentials = await app.request('/api/credentials?per_page=100', {
+			headers: authHeader(token),
+		});
+		const rows = (await credentials.json()).data as {
+			name: string;
+			connectors: { id: string }[];
+		}[];
+		expect(rows.find((r) => r.name === 'REL_ENV_KEY')?.connectors).toEqual([
+			expect.objectContaining({ id: connectorId }),
+		]);
+		expect(rows.find((r) => r.name === 'REL_ENV_KEY_OTHER')?.connectors).toEqual([]);
+
+		const blocked = await app.request(`/api/secrets/${namedId}`, {
+			method: 'DELETE',
+			headers: authHeader(token),
+		});
+		expect(blocked.status).toBe(409);
+		const free = await app.request(`/api/secrets/${lookalikeId}`, {
+			method: 'DELETE',
+			headers: authHeader(token),
+		});
+		expect(free.status).toBe(200);
+
+		await db.query(`DELETE FROM mcp_connections WHERE id = $1`, [connectorId]);
+	});
 });

@@ -49,6 +49,10 @@ export function ConnectorSettingsSection({
 	// form below is deliberately NOT gated on this: swapping to a pasted key is a
 	// legitimate way to recover a connector whose OAuth grant has died.
 	const hasConnected = status === 'active' || status === 'degraded';
+	// A local server reads its key from a stored secret its settings name, listed
+	// in the credentials row; only hosted and REST connectors take a pasted key of
+	// their own.
+	const canPasteKey = !isGlobal && status !== 'active' && connector.kind !== 'local';
 
 	// Only fetch the method catalog once the section is actually opened — a
 	// connectors page can hold dozens of cards and none of them need it closed.
@@ -102,7 +106,7 @@ export function ConnectorSettingsSection({
 						) : (
 							<span className="text-xs text-text-3">None yet</span>
 						)}
-						{!isGlobal && status !== 'active' && (
+						{canPasteKey && (
 							<Button
 								size="sm"
 								variant="outline"
@@ -115,7 +119,7 @@ export function ConnectorSettingsSection({
 						)}
 					</SettingRow>
 
-					{!isGlobal && status !== 'active' && showApiKey && (
+					{canPasteKey && showApiKey && (
 						<div className="pb-3">
 							<ConnectorApiKeyForm
 								projectId={projectId}

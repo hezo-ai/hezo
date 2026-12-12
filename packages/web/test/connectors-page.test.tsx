@@ -70,7 +70,7 @@ async function seedSaasConnector(
 // connectors carry a `config.command`, never a url, and never an oauth handshake.
 async function seedLocalConnector(
 	ws: SeededWorkspace,
-	input: { name: string; command: string },
+	input: { name: string; command: string; env?: Record<string, string> },
 ): Promise<{ id: string; name: string }> {
 	const { apiBase } = getTestContext();
 	const res = await apiBase(`/api/projects/${ws.internalSlug}/connectors`, {
@@ -79,7 +79,7 @@ async function seedLocalConnector(
 		body: JSON.stringify({
 			name: input.name,
 			kind: 'local',
-			config: { command: input.command, args: [], env: {} },
+			config: { command: input.command, args: [], env: input.env ?? {} },
 		}),
 	});
 	if (res.status !== 201) throw new Error(`seedLocalConnector failed: ${res.status}`);
@@ -1005,6 +1005,47 @@ test('a local (credential-auth) connector renders Connected, not a Connect butto
 	expect(within(umamiRow).queryByTestId('connector-connect')).toBeNull();
 	within(umamiRow).getByTestId('connector-revoke');
 	await findByText('Connected');
+});
+
+test('a revoked local connector lists the key it reads and reconnects without a key form', async () => {
+	let slug = '';
+	let secretId = '';
+	const { findByText, user, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			slug = ws.internalSlug;
+			const { db } = getTestContext();
+			const secret = await db.query<{ id: string }>(
+				`INSERT INTO secrets (name, encrypted_value, category, allowed_hosts)
+				 VALUES ('LOCAL_TOOL_KEY', 'placeholder', 'api_token', ARRAY['api.tool.example'])
+				 RETURNING id`,
+			);
+			secretId = secret.rows[0].id;
+			const { id } = await seedLocalConnector(ws, {
+				name: 'tool-local',
+				command: 'tool-mcp',
+				env: { TOOL_API_KEY: '__HEZO_SECRET_LOCAL_TOOL_KEY__' },
+			});
+			await db.query(`UPDATE mcp_connections SET revoked_at = now() WHERE id = $1`, [id]);
+		},
+	});
+	await router.navigate({ to: CONNECTORS_ROUTE, params: { projectId: slug } });
+
+	const row = (await findByText('tool-local')).closest(
+		'[data-testid="connector-row"]',
+	) as HTMLElement;
+	expect(row.getAttribute('data-status')).toBe('revoked');
+	await user.click(within(row).getByTestId('connector-settings-toggle'));
+	// The key lives in the secret the server's settings name, so the row links
+	// to it and offers no pasted-key form the server would refuse.
+	within(row).getByTestId(`connector-credential-link-${secretId}`);
+	expect(within(row).queryByTestId('connector-api-key-toggle')).toBeNull();
+
+	await user.click(within(row).getByTestId('connector-connect'));
+	await waitFor(() => expect(row.getAttribute('data-status')).toBe('active'));
+	expect(within(row).queryByText(/advertise OAuth/)).toBeNull();
+	within(row).getByTestId('connector-revoke');
 });
 
 test('GitHub Connect drives the device flow to a connected OAuth connection', async () => {

@@ -560,7 +560,6 @@ commentsRoutes.post(
 			confirmed?: boolean;
 			allowed_hosts?: string[];
 			allow_body_substitution?: boolean;
-			replace_existing?: boolean;
 		}>();
 
 		const existing = await db.query<{
@@ -629,37 +628,45 @@ commentsRoutes.post(
 			return err(c, 'LOCKED', 'Master key not available', 503);
 		}
 
-		const result = await withTransaction(db, async () => {
-			const encryptedValue = isConfirmation ? '' : encrypt(storedValue as string, encryptionKey);
-			const category = pickSecretCategory(kind);
-
-			// The agent chose this name. A name that already holds a secret is a
-			// different credential's row, so the write only replaces one when the
-			// person says so - and it never lets the request card decide where an
-			// existing credential may be sent.
+		const { secretId, updatedComment } = await withTransaction(db, async () => {
+			// A pasted value replaces a secret already stored under the requested
+			// name. The request card never decides where a stored credential may be
+			// sent: unless the person gave hosts, the stored hosts stand. A
+			// confirmation carries no value, so it links a stored secret untouched.
 			const standing = await db.query<{ id: string; allowed_hosts: string[] }>(
 				'SELECT id, allowed_hosts FROM secrets WHERE name = $1 FOR UPDATE',
 				[name],
 			);
 			const existingSecret = standing.rows[0];
-			if (existingSecret && body.replace_existing !== true) return { conflict: name } as const;
-			const hosts =
-				existingSecret && overrideHosts.length === 0 ? existingSecret.allowed_hosts : allowedHosts;
-
-			const upsert = await db.query<{ id: string }>(
-				`INSERT INTO secrets (name, encrypted_value, category, allowed_hosts, allow_body_substitution)
-				 VALUES ($1, $2, $3::secret_category, $4::text[], $5)
-				 ON CONFLICT (name)
-				 DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value,
-				               category = EXCLUDED.category,
-				               allowed_hosts = EXCLUDED.allowed_hosts,
-				               allow_body_substitution = EXCLUDED.allow_body_substitution,
-				               updated_at = now()
-				 RETURNING id`,
-				[name, encryptedValue, category, hosts, allowBodySubstitution],
-			);
-			const secretId = upsert.rows[0].id;
-			invalidateSecretsVault();
+			let secretId: string;
+			if (existingSecret && isConfirmation) {
+				secretId = existingSecret.id;
+			} else {
+				const hosts =
+					existingSecret && overrideHosts.length === 0
+						? existingSecret.allowed_hosts
+						: allowedHosts;
+				const upsert = await db.query<{ id: string }>(
+					`INSERT INTO secrets (name, encrypted_value, category, allowed_hosts, allow_body_substitution)
+					 VALUES ($1, $2, $3::secret_category, $4::text[], $5)
+					 ON CONFLICT (name)
+					 DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value,
+					               category = EXCLUDED.category,
+					               allowed_hosts = EXCLUDED.allowed_hosts,
+					               allow_body_substitution = EXCLUDED.allow_body_substitution,
+					               updated_at = now()
+					 RETURNING id`,
+					[
+						name,
+						isConfirmation ? '' : encrypt(storedValue as string, encryptionKey),
+						pickSecretCategory(kind),
+						hosts,
+						allowBodySubstitution,
+					],
+				);
+				secretId = upsert.rows[0].id;
+				invalidateSecretsVault();
+			}
 
 			const updated = await db.query(
 				`UPDATE task_comments
@@ -681,21 +688,8 @@ commentsRoutes.post(
 						: `Credential provided: ${name} (stored as secret, value not shown)`,
 				},
 			});
-			return {
-				secretId,
-				updatedComment: updated.rows[0] as Record<string, unknown>,
-			} as const;
+			return { secretId, updatedComment: updated.rows[0] as Record<string, unknown> };
 		});
-
-		if ('conflict' in result) {
-			return err(
-				c,
-				'SECRET_EXISTS',
-				`A secret named ${result.conflict} already exists. Send replace_existing: true to overwrite it, or ask for a different name.`,
-				409,
-			);
-		}
-		const { secretId, updatedComment } = result;
 
 		// Clear the request's inbox rows — providing the value IS acting on them,
 		// for every admin, not only whoever happened to open the form.

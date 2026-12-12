@@ -5,6 +5,7 @@ import { buildMeta, parsePagination } from '../lib/pagination';
 import { err, ok } from '../lib/response';
 import type { Env } from '../lib/types';
 import { requireAdminEquivalent } from '../middleware/auth';
+import { connectorSecretNamesSql } from '../services/connectors/connections';
 import { invalidateSecretsVault } from '../services/egress';
 
 export const secretsRoutes = new Hono<Env>();
@@ -46,6 +47,7 @@ secretsRoutes.get('/credentials', async (c) => {
 		               OR mc.oauth_connection_id IN (
 		                    SELECT oc.id FROM oauth_connections oc WHERE oc.access_token_secret_id = s.id
 		               )
+		               OR s.name = ANY(${connectorSecretNamesSql('mc')})
 		        ), '[]'::json) AS connectors
 		 FROM secrets s
 		 ORDER BY s.name ASC
@@ -216,16 +218,18 @@ secretsRoutes.delete('/secrets/:secretId', async (c) => {
 	const db = c.get('db');
 	const secretId = c.req.param('secretId');
 
-	// A credential in use by one or more connectors (its pasted API key, or the
-	// access token of a connector's OAuth connection) cannot be deleted — removing
-	// it would silently break the connector's auth. Delete the connector first.
-	// (The UI also disables the control; this is the authoritative guard.)
+	// A credential in use by one or more connectors (its pasted API key, the
+	// access token of a connector's OAuth connection, or a secret its settings
+	// name by placeholder) cannot be deleted — removing it would silently break
+	// the connector's auth. Delete the connector first. (The UI also disables the
+	// control; this is the authoritative guard.)
 	const inUse = await db.query<{ c: number }>(
 		`SELECT count(*)::int AS c FROM mcp_connections mc
 		 WHERE mc.api_key_secret_id = $1
 		    OR mc.oauth_connection_id IN (
 		         SELECT oc.id FROM oauth_connections oc WHERE oc.access_token_secret_id = $1
-		    )`,
+		    )
+		    OR (SELECT s.name FROM secrets s WHERE s.id = $1) = ANY(${connectorSecretNamesSql('mc')})`,
 		[secretId],
 	);
 	if (inUse.rows[0].c > 0) {

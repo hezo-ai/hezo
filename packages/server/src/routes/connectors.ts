@@ -17,7 +17,10 @@ import type { Env } from '../lib/types';
 import { logger } from '../logger';
 import { requireAdminEquivalent } from '../middleware/auth';
 import { resolveConnectorRegistry } from '../services/connector-registry';
-import { validateApiConnectorConfig } from '../services/connectors/connections';
+import {
+	connectorSecretNamesSql,
+	validateApiConnectorConfig,
+} from '../services/connectors/connections';
 import {
 	createOrFetchConnector,
 	deleteConnector,
@@ -57,10 +60,11 @@ const CONNECTOR_COLUMNS_MC = `mc.id, mc.name, mc.display_name, mc.kind::text AS 
         mc.requested_access::text AS requested_access,
         mc.created_at, mc.updated_at`;
 
-// The credential(s) a connector uses, as a JSON array — its pasted API-key secret
-// or the access token of its linked OAuth connection (relation R, symmetric with
-// the `connectors` array on GET /credentials). Correlated on the connector row
-// aliased `<alias>`; returns `[]` for a connector with no connector-managed auth.
+// The credential(s) a connector uses, as a JSON array — its pasted API-key secret,
+// the access token of its linked OAuth connection, and every stored secret its
+// settings name by placeholder (relation R, symmetric with the `connectors` array
+// on GET /credentials). Correlated on the connector row aliased `<alias>`;
+// returns `[]` for a connector that uses no stored secret.
 const connectorCredentialsJson = (alias: string): string =>
 	`COALESCE((
 		SELECT json_agg(json_build_object('id', cs.id, 'name', cs.name) ORDER BY cs.name)
@@ -68,6 +72,7 @@ const connectorCredentialsJson = (alias: string): string =>
 		WHERE cs.id = ${alias}.api_key_secret_id
 		   OR cs.id = (SELECT oc2.access_token_secret_id FROM oauth_connections oc2
 		               WHERE oc2.id = ${alias}.oauth_connection_id)
+		   OR cs.name = ANY(${connectorSecretNamesSql(alias)})
 	), '[]'::json) AS credentials`;
 
 // The repos that authenticate through the same OAuth connection as a connector,

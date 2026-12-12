@@ -5724,8 +5724,10 @@ Instead the credential *name* carries the project signal (see the API-key row be
 global credential list stays legible.
 
 **Connector ↔ credential relationships.** The admin credentials list (`GET /api/credentials`)
-returns, per credential, the `connectors` that use it (matched via `api_key_secret_id` or the
-connector's OAuth access token); the connector lists return the reverse `credentials` array.
+returns, per credential, the `connectors` that use it (matched via `api_key_secret_id`, the
+connector's OAuth access token, or a `__HEZO_SECRET_*__` placeholder in the connector's `config`
+naming it - a hosted header, or a local server's env/args, via `connectorSecretNamesSql`); the
+connector lists return the reverse `credentials` array, and the delete guard counts all three.
 The web surfaces render each as an indented, deep-linked sub-list under the other (credentials
 page ↔ `/settings/connectors`, connector pages ↔ `/settings/credentials`, both via a
 `?focus=<id>#<id>` anchor). A credential in use by ≥1 connector cannot be deleted — `DELETE
@@ -5737,7 +5739,10 @@ remove the connector(s) first.
 `api_key | ssh_private_key | github_pat | oauth_token | webhook_secret | other`;
 HTTP-auth kinds **must** pass `allowed_hosts` or the tool rejects the request. This posts
 a `credential_request` comment with a paste form; on submit the server encrypts + stores
-the secret and fires a `credential_provided` wakeup so the agent retries.
+the secret and fires a `credential_provided` wakeup so the agent retries. A pasted value
+replaces a secret already stored under the requested name; the stored hosts stand unless the
+person sends hosts on the form, so the agent's card never re-points a stored credential. A
+confirmation carries no value and links a stored secret of that name untouched.
 
 **Egress proxy** (`services/egress/`). A per-run HTTPS **MITM** proxy is the only path to
 substitution — there is **no fall-through**; if it can't bind, the run aborts
@@ -6403,7 +6408,12 @@ per-project-unique vault secret name — an agent registers the tool with `add_c
 projects' credentials for one service never collide in the instance-global vault. The
 connectors UI treats a non-revoked, non-failed local row as **connected the
 moment it exists** (the shared ladder short-circuits `kind='local'` to `active`)
-rather than showing it a meaningless "Pending connect" OAuth affordance.
+rather than showing it a meaningless "Pending connect" OAuth affordance. A local row takes
+no pasted API key (the `api-key` route refuses it and the UI offers none); its Settings
+list the secrets its config names. Connect on a revoked local row restores it, and
+`auth-start` answers `{ auth_url: null }` since there is nothing to sign in to. The
+project-scoped sign-in routes (`auth-start`, both device-flow start/poll pairs) load the
+connector through `getProjectConnector`, so an id from another project is a 404.
 
 **Connector status is one shared ladder.** `connectorStatus` / `connectorOAuthStatus`
 (`@hezo/shared`, `mcp/connector-status.ts`) derive a connector's state from its columns, and

@@ -6,7 +6,13 @@ import type { Db } from '../src/db/database';
 import type { Env } from '../src/lib/types';
 import { createOrFetchConnector, getConnector } from '../src/services/connectors/lifecycle';
 import { safeClose } from './helpers';
-import { authHeader, createTestApp, createTestTeam, projectSlugFor } from './helpers/app';
+import {
+	authHeader,
+	createTestApp,
+	createTestProject,
+	createTestTeam,
+	projectSlugFor,
+} from './helpers/app';
 import { startFakeMcpServer } from './helpers/fake-mcp-server';
 import { allowPrivateEgressTargets } from './helpers/private-targets';
 
@@ -391,10 +397,71 @@ describe('POST /projects/:projectId/auth-start (connector error branches)', () =
 		}
 	});
 
+	it('restores a revoked local connector, which needs no sign-in', async () => {
+		const ins = await db.query<{ id: string }>(
+			`INSERT INTO mcp_connections (name, display_name, kind, config, install_status, revoked_at)
+			 VALUES ('local-kind', 'Local', 'local'::mcp_connection_kind,
+			         '{"command":"local-mcp","env":{"KEY":"__HEZO_SECRET_LOCAL_KEY__"}}'::jsonb,
+			         'installed', now())
+			 RETURNING id`,
+		);
+		const res = await app.request(`/api/projects/${projectSlug}/auth-start`, {
+			method: 'POST',
+			headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+			body: JSON.stringify({ connector_id: ins.rows[0].id }),
+		});
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as { data: { auth_url: string | null } }).data.auth_url).toBeNull();
+		const after = await getConnector(db, ins.rows[0].id);
+		expect(after?.revoked_at).toBeNull();
+		expect(after?.config).toEqual({
+			command: 'local-mcp',
+			env: { KEY: '__HEZO_SECRET_LOCAL_KEY__' },
+		});
+	});
+
+	it("404s on another project's connector and leaves it untouched", async () => {
+		const otherTeam = await createTestTeam(db, { name: 'Other Connectors Co' });
+		const other = await createTestProject(db, (await otherTeam.json()).data.id, {
+			name: 'Other Connectors',
+		});
+		const otherProjectId = (await other.json()).data.id;
+		const ins = await db.query<{ id: string }>(
+			`INSERT INTO mcp_connections (name, display_name, kind, config, install_status, project_id, revoked_at)
+			 VALUES ('elsewhere-local', 'Elsewhere', 'local'::mcp_connection_kind,
+			         '{"command":"elsewhere-mcp"}'::jsonb, 'installed', $1, now())
+			 RETURNING id`,
+			[otherProjectId],
+		);
+		const connectorId = ins.rows[0].id;
+
+		const requests = [
+			app.request(`/api/projects/${projectSlug}/auth-start`, {
+				method: 'POST',
+				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+				body: JSON.stringify({ connector_id: connectorId }),
+			}),
+			app.request(`/api/projects/${projectSlug}/connectors/${connectorId}/device/start`, {
+				method: 'POST',
+				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+				body: '{}',
+			}),
+			app.request(`/api/projects/${projectSlug}/connectors/${connectorId}/oauth-device/start`, {
+				method: 'POST',
+				headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+				body: JSON.stringify({ client_id: 'cid' }),
+			}),
+		];
+		for (const res of await Promise.all(requests)) expect(res.status).toBe(404);
+		expect((await getConnector(db, connectorId))?.revoked_at).not.toBeNull();
+	});
+
 	it('400 when the connector is not a saas MCP connector', async () => {
 		const ins = await db.query<{ id: string }>(
 			`INSERT INTO mcp_connections (name, display_name, kind, config, install_status)
-			 VALUES ('local-kind', 'Local', 'local'::mcp_connection_kind, '{}'::jsonb, 'installed')
+			 VALUES ('api-kind', 'Api', 'api'::mcp_connection_kind,
+			         '{"base_url":"https://api.example.com","allowed_hosts":["api.example.com"]}'::jsonb,
+			         'installed')
 			 RETURNING id`,
 		);
 		const res = await app.request(`/api/projects/${projectSlug}/auth-start`, {
