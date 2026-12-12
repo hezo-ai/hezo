@@ -148,36 +148,105 @@ async function parseRepoFacts(res: Response): Promise<{
 	};
 }
 
+/**
+ * GitHub refused a read the caller cannot do without. Carries GitHub's status
+ * and its own one-line `message` (never the body, which can be large), so the
+ * person sees what GitHub said rather than a list that is quietly shorter.
+ */
+export class GitHubApiError extends Error {
+	constructor(
+		readonly path: string,
+		readonly status: number,
+		githubMessage: string | null,
+	) {
+		super(`GitHub answered ${status} for ${path}${githubMessage ? `: ${githubMessage}` : ''}`);
+		this.name = 'GitHubApiError';
+	}
+}
+
+async function githubApiError(path: string, res: Response): Promise<GitHubApiError> {
+	let message: string | null = null;
+	try {
+		const body = (await res.json()) as { message?: unknown };
+		if (typeof body?.message === 'string') message = body.message.slice(0, 200);
+	} catch {
+		// A non-JSON error body still yields the status, which is the useful part.
+	}
+	return new GitHubApiError(path, res.status, message);
+}
+
+/** The `rel="next"` target of a GitHub `Link` header, or null on the last page. */
+function nextPageUrl(link: string | null): string | null {
+	if (!link) return null;
+	for (const part of link.split(',')) {
+		const match = part.match(/<([^>]+)>\s*;\s*rel="next"/);
+		if (match) return match[1];
+	}
+	return null;
+}
+
+/**
+ * Yield each page of a GitHub list endpoint, following the `next` link until the
+ * last page. A caller with enough rows stops by leaving its loop, so the
+ * remaining pages are never fetched. A next link pointing anywhere but the API
+ * origin is refused, since following it would send the token there.
+ */
+async function* githubPages<T>(
+	path: string,
+	accessToken: string,
+	fetchFn: FetchFn,
+): AsyncGenerator<T[]> {
+	const apiOrigin = new URL(getApiBaseUrl()).origin;
+	let url: string | null = `${getApiBaseUrl()}${path}`;
+	while (url) {
+		const res = await fetchFn(url, { headers: authHeaders(accessToken) });
+		if (!res.ok) throw await githubApiError(path, res);
+		yield (await res.json()) as T[];
+		url = nextPageUrl(res.headers.get('link'));
+		if (url && new URL(url).origin !== apiOrigin) {
+			throw new Error(`GitHub pagination for ${path} pointed outside ${apiOrigin}`);
+		}
+	}
+}
+
 export async function fetchAuthenticatedUser(
 	accessToken: string,
 	fetchFn: FetchFn = globalThis.fetch,
-): Promise<{ login: string; avatar_url: string } | null> {
+): Promise<{ login: string; avatar_url: string }> {
 	const res = await fetchFn(`${getApiBaseUrl()}/user`, { headers: authHeaders(accessToken) });
-	if (!res.ok) return null;
+	if (!res.ok) throw await githubApiError('/user', res);
 	return (await res.json()) as { login: string; avatar_url: string };
 }
 
+/**
+ * The connection's own account, then every org GitHub lets this token see. An
+ * org that restricts OAuth app access and has not approved this app is left out
+ * by GitHub itself, as if the account were not a member.
+ */
 export async function listUserOrgs(
 	accessToken: string,
 	fetchFn: FetchFn = globalThis.fetch,
 ): Promise<GitHubOrg[]> {
 	const user = await fetchAuthenticatedUser(accessToken, fetchFn);
-	const personal: GitHubOrg[] = user
-		? [{ login: user.login, avatar_url: user.avatar_url, is_personal: true }]
-		: [];
-
-	const res = await fetchFn(`${getApiBaseUrl()}/user/orgs?per_page=100`, {
-		headers: authHeaders(accessToken),
-	});
-	if (!res.ok) return personal;
-
-	const orgs = (await res.json()) as Array<{ login: string; avatar_url: string }>;
-	return [
-		...personal,
-		...orgs.map((o) => ({ login: o.login, avatar_url: o.avatar_url, is_personal: false })),
-	];
+	const orgs: GitHubOrg[] = [{ login: user.login, avatar_url: user.avatar_url, is_personal: true }];
+	for await (const page of githubPages<{ login: string; avatar_url: string }>(
+		'/user/orgs?per_page=100',
+		accessToken,
+		fetchFn,
+	)) {
+		for (const o of page)
+			orgs.push({ login: o.login, avatar_url: o.avatar_url, is_personal: false });
+	}
+	return orgs;
 }
 
+const REPO_LIST_LIMIT = 50;
+
+/**
+ * Repos under one owner, most recently updated first. With no query this is the
+ * first page; with a query every page is searched by name until the list is
+ * full, so an old repo is still findable.
+ */
 export async function listAccessibleRepos(
 	owner: string,
 	query: string | undefined,
@@ -185,20 +254,23 @@ export async function listAccessibleRepos(
 	fetchFn: FetchFn = globalThis.fetch,
 ): Promise<GitHubRepoSummary[]> {
 	const user = await fetchAuthenticatedUser(accessToken, fetchFn);
-	const isPersonal = user?.login.toLowerCase() === owner.toLowerCase();
+	const isPersonal = user.login.toLowerCase() === owner.toLowerCase();
 
 	const path = isPersonal
 		? `/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator`
-		: `/orgs/${owner}/repos?per_page=100&sort=updated`;
+		: `/orgs/${encodeURIComponent(owner)}/repos?per_page=100&sort=updated`;
 
-	const res = await fetchFn(`${getApiBaseUrl()}${path}`, { headers: authHeaders(accessToken) });
-	if (!res.ok) return [];
-
-	const repos = (await res.json()) as GitHubRepoSummary[];
-	const filtered = query
-		? repos.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()))
-		: repos;
-	return filtered.slice(0, 50);
+	const needle = query?.toLowerCase();
+	const repos: GitHubRepoSummary[] = [];
+	for await (const page of githubPages<GitHubRepoSummary>(path, accessToken, fetchFn)) {
+		for (const r of page) {
+			if (needle && !r.name.toLowerCase().includes(needle)) continue;
+			repos.push(r);
+			if (repos.length === REPO_LIST_LIMIT) return repos;
+		}
+		if (!needle) break;
+	}
+	return repos;
 }
 
 export async function createGitHubRepo(
@@ -223,9 +295,9 @@ export async function createGitHubRepo(
 	}
 
 	const user = await fetchAuthenticatedUser(accessToken, fetchFn);
-	const isPersonal = user?.login.toLowerCase() === owner.toLowerCase();
+	const isPersonal = user.login.toLowerCase() === owner.toLowerCase();
 
-	const path = isPersonal ? '/user/repos' : `/orgs/${owner}/repos`;
+	const path = isPersonal ? '/user/repos' : `/orgs/${encodeURIComponent(owner)}/repos`;
 	const res = await fetchFn(`${getApiBaseUrl()}${path}`, {
 		method: 'POST',
 		headers: { ...authHeaders(accessToken), 'Content-Type': 'application/json' },

@@ -744,8 +744,11 @@ reposRoutes.get('/projects/:projectId/oauth-connections/:id/orgs', async (c) => 
 	if (!token) return err(c, 'OAUTH_TOKEN_UNAVAILABLE', 'token unavailable', 503);
 
 	const { listUserOrgs } = await import('../services/github');
-	const orgs = await listUserOrgs(token);
-	return ok(c, orgs);
+	try {
+		return ok(c, await listUserOrgs(token));
+	} catch (e) {
+		return err(c, 'GITHUB_UPSTREAM_ERROR', (e as Error).message, 502);
+	}
 });
 
 reposRoutes.get('/projects/:projectId/oauth-connections/:id/repos', async (c) => {
@@ -766,8 +769,11 @@ reposRoutes.get('/projects/:projectId/oauth-connections/:id/repos', async (c) =>
 	if (!token) return err(c, 'OAUTH_TOKEN_UNAVAILABLE', 'token unavailable', 503);
 
 	const { listAccessibleRepos } = await import('../services/github');
-	const repos = await listAccessibleRepos(owner, query, token);
-	return ok(c, repos);
+	try {
+		return ok(c, await listAccessibleRepos(owner, query, token));
+	} catch (e) {
+		return err(c, 'GITHUB_UPSTREAM_ERROR', (e as Error).message, 502);
+	}
 });
 
 interface RepoGitTarget {

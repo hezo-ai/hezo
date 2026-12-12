@@ -233,3 +233,63 @@ test('designated repo shows a lock with no delete affordance; extras stay deleta
 	screen.getByTestId('repo-locked-main-repo');
 	expect(screen.queryByTestId('repo-delete-main-repo')).toBeNull();
 });
+
+async function renderGitPage(name: string) {
+	let projectSlug = '';
+	const rendered = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name });
+			projectSlug = project.slug;
+			await seedGitHubOAuth();
+		},
+	});
+	await rendered.router.navigate({
+		to: '/projects/$projectId/git',
+		params: { projectId: projectSlug },
+	});
+	return rendered;
+}
+
+test('switching to Link existing asks GitHub for the owner list again', async () => {
+	const { user } = await renderGitPage('Flows Refetch Project');
+	await openRepoPicker(user);
+
+	const ownerSelect = screen.getByTestId('repo-picker-owner') as HTMLSelectElement;
+	expect([...ownerSelect.options].map((o) => o.value)).toEqual([ghOwner]);
+
+	// An org the account gained access to after the dialog opened, as when an
+	// org approves the app on GitHub.
+	sim.seed({ orgs: [{ login: 'late-approved-org', avatar_url: '' }] });
+	try {
+		await user.click(screen.getByTestId('repo-picker-tab-link'));
+		await waitFor(() => {
+			const values = [
+				...(screen.getByTestId('repo-picker-owner') as HTMLSelectElement).options,
+			].map((o) => o.value);
+			expect(values).toEqual([ghOwner, 'late-approved-org']);
+		});
+	} finally {
+		sim.seed({ orgs: [] });
+	}
+
+	const help = screen.getByTestId('repo-picker-missing-org-link') as HTMLAnchorElement;
+	expect(help.href).toBe('https://github.com/settings/applications');
+	expect(help.target).toBe('_blank');
+});
+
+test('a GitHub refusal of the owner list is shown in the dialog', async () => {
+	sim.seed({ orgsFailure: { status: 403, message: 'Missing read:org scope' } });
+	try {
+		const { user } = await renderGitPage('Flows Owners Error Project');
+		await user.click(await screen.findByTestId('repo-setup-add', undefined, { timeout: 15_000 }));
+		const error = await screen.findByTestId('repo-picker-owners-error', undefined, {
+			timeout: 10_000,
+		});
+		expect(error.textContent).toContain('Missing read:org scope');
+		expect(screen.queryByTestId('repo-picker-owner')).toBeNull();
+	} finally {
+		sim.seed({ orgsFailure: null });
+	}
+});

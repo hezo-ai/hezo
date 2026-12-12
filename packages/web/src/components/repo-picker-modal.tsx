@@ -8,6 +8,7 @@ import {
 	useGitHubReposForOwner,
 } from '../hooks/use-repos';
 import type { ApiError } from '../lib/api';
+import { Trans, useI18n } from '../lib/i18n';
 import { Button } from './ui/button';
 import { DialogContent } from './ui/dialog';
 import { Input } from './ui/input';
@@ -26,8 +27,17 @@ type CreateError =
 	| { kind: 'generic'; message: string }
 	| { kind: 'repo_exists'; owner: string; name: string; message: string };
 
+// GitHub's list of OAuth apps the account has authorized. Each app's page there
+// shows every org with a Grant or Request button, which is how an org that
+// restricts third-party apps comes to allow this connection's app.
+const GITHUB_AUTHORIZED_APPS_URL = 'https://github.com/settings/applications';
+
 function isApiError(e: unknown): e is ApiError {
 	return typeof e === 'object' && e !== null && 'code' in e && 'message' in e && 'status' in e;
+}
+
+function errorMessage(e: unknown): string {
+	return isApiError(e) ? e.message : (e as Error).message;
 }
 
 export function RepoPickerModal({
@@ -44,6 +54,7 @@ export function RepoPickerModal({
 	const [newRepoName, setNewRepoName] = useState('');
 	const [newRepoPrivate, setNewRepoPrivate] = useState(true);
 	const [createError, setCreateError] = useState<CreateError | null>(null);
+	const { t } = useI18n();
 
 	const createRepo = useCreateRepo(projectId);
 	const orgsQuery = useGitHubOrgs(projectId, open ? oauthConnectionId : null);
@@ -69,8 +80,16 @@ export function RepoPickerModal({
 
 	useEffect(() => {
 		const orgs = orgsQuery.data;
-		if (orgs && orgs.length > 0 && !owner) setOwner(orgs[0].login);
+		if (!orgs?.length) return;
+		if (!owner || !orgs.some((o) => o.login === owner)) setOwner(orgs[0].login);
 	}, [orgsQuery.data, owner]);
+
+	// Opening "Link existing" asks GitHub again, so an org that was approved or
+	// joined since the dialog opened appears without closing it.
+	function changeMode(next: PickerMode) {
+		setMode(next);
+		if (next === 'link') void orgsQuery.refetch();
+	}
 
 	const canSubmit =
 		!createRepo.isPending &&
@@ -109,14 +128,13 @@ export function RepoPickerModal({
 					message: e.message,
 				});
 			} else {
-				const message = isApiError(e) ? e.message : (e as Error).message;
-				setCreateError({ kind: 'generic', message });
+				setCreateError({ kind: 'generic', message: errorMessage(e) });
 			}
 		}
 	}
 
 	function switchToLinkExisting(targetOwner: string, targetName: string) {
-		setMode('link');
+		changeMode('link');
 		setOwner(targetOwner);
 		setSearch(targetName);
 		setDebouncedSearch(targetName);
@@ -129,19 +147,19 @@ export function RepoPickerModal({
 			<DialogContent size="lg" data-testid="repo-picker-modal">
 				<Dialog.Title className="text-base font-semibold mb-1 pr-8 flex items-center gap-2">
 					<GitBranch className="size-4" />
-					Set up GitHub repo
+					{t('repoPicker.title')}
 				</Dialog.Title>
 				<Dialog.Description className="text-sm text-text-2 mb-4">
-					Create a new repository for this project in one of your orgs, or pick an existing one.
+					{t('repoPicker.description')}
 				</Dialog.Description>
 
 				<Tabs
 					items={[
-						{ key: 'create', label: 'Create new', testId: 'repo-picker-tab-create' },
-						{ key: 'link', label: 'Link existing', testId: 'repo-picker-tab-link' },
+						{ key: 'create', label: t('repoPicker.tab.create'), testId: 'repo-picker-tab-create' },
+						{ key: 'link', label: t('repoPicker.tab.link'), testId: 'repo-picker-tab-link' },
 					]}
 					value={mode}
-					onValueChange={(k) => setMode(k as PickerMode)}
+					onValueChange={(k) => changeMode(k as PickerMode)}
 					activeSurface="bg-surface"
 					className="mb-4"
 				/>
@@ -150,52 +168,94 @@ export function RepoPickerModal({
 					<div className="flex flex-col gap-1.5">
 						<label
 							htmlFor="repo-picker-owner"
-							className="text-xs font-medium uppercase tracking-wider text-text-2"
+							className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-text-2"
 						>
-							Owner
+							{t('repoPicker.owner')}
+							{orgsQuery.isFetching && !orgsQuery.isLoading && (
+								<Loader2
+									className="size-3 animate-spin"
+									aria-hidden="true"
+									data-testid="repo-picker-owner-refreshing"
+								/>
+							)}
 						</label>
 						{orgsQuery.isLoading ? (
 							<div className="flex items-center gap-2 text-sm text-text-2 py-2">
-								<Loader2 className="size-4 animate-spin" /> Loading…
+								<Loader2 className="size-4 animate-spin" /> {t('common.loading')}
 							</div>
 						) : (
-							<select
-								id="repo-picker-owner"
-								className="rounded-md border border-border bg-surface px-3 py-2 text-[13px] text-text-1 outline-none focus:border-border-strong"
-								value={owner ?? ''}
-								onChange={(e) => setOwner(e.target.value)}
-								data-testid="repo-picker-owner"
-							>
-								{(orgsQuery.data ?? []).map((o) => (
-									<option key={o.login} value={o.login}>
-										{o.login}
-										{o.is_personal ? ' (you)' : ''}
-									</option>
-								))}
-							</select>
+							orgsQuery.data && (
+								<select
+									id="repo-picker-owner"
+									className="rounded-md border border-border bg-surface px-3 py-2 text-[13px] text-text-1 outline-none focus:border-border-strong"
+									value={owner ?? ''}
+									onChange={(e) => setOwner(e.target.value)}
+									data-testid="repo-picker-owner"
+								>
+									{orgsQuery.data.map((o) => (
+										<option key={o.login} value={o.login}>
+											{o.is_personal ? t('repoPicker.ownerPersonal', { login: o.login }) : o.login}
+										</option>
+									))}
+								</select>
+							)
 						)}
+						{orgsQuery.isError && (
+							<div
+								className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger"
+								data-testid="repo-picker-owners-error"
+							>
+								{t('repoPicker.ownersFailed', { error: errorMessage(orgsQuery.error) })}
+							</div>
+						)}
+						<p className="text-xs text-text-2" data-testid="repo-picker-missing-org">
+							<Trans
+								k="repoPicker.missingOrg"
+								vars={{
+									link: (
+										<a
+											href={GITHUB_AUTHORIZED_APPS_URL}
+											target="_blank"
+											rel="noreferrer"
+											className="underline underline-offset-2 hover:no-underline"
+											data-testid="repo-picker-missing-org-link"
+										>
+											{t('repoPicker.missingOrgLink')}
+										</a>
+									),
+								}}
+							/>
+						</p>
 					</div>
 
 					{mode === 'link' ? (
 						<>
 							<Input
-								label="Search"
-								placeholder="Filter by name…"
+								label={t('repoPicker.search')}
+								placeholder={t('repoPicker.searchPlaceholder')}
 								value={search}
 								onChange={(e) => setSearch(e.target.value)}
 							/>
 							<div className="flex flex-col gap-1.5">
 								<span className="text-xs font-medium uppercase tracking-wider text-text-2">
-									Repository
+									{t('repoPicker.repository')}
 								</span>
 								<div className="rounded-md border border-border bg-surface max-h-64 overflow-y-auto">
 									{reposQuery.isLoading && (
 										<div className="flex items-center gap-2 text-sm text-text-2 px-3 py-3">
-											<Loader2 className="size-4 animate-spin" /> Loading…
+											<Loader2 className="size-4 animate-spin" /> {t('common.loading')}
 										</div>
 									)}
-									{!reposQuery.isLoading && (reposQuery.data?.length ?? 0) === 0 && (
-										<div className="text-sm text-text-2 px-3 py-3">No repos found.</div>
+									{reposQuery.isError && (
+										<div
+											className="text-sm text-danger px-3 py-3"
+											data-testid="repo-picker-repos-error"
+										>
+											{t('repoPicker.reposFailed', { error: errorMessage(reposQuery.error) })}
+										</div>
+									)}
+									{reposQuery.isSuccess && reposQuery.data.length === 0 && (
+										<div className="text-sm text-text-2 px-3 py-3">{t('repoPicker.noRepos')}</div>
 									)}
 									{(reposQuery.data ?? []).map((r: GitHubRepoSummary) => (
 										<button
@@ -210,7 +270,7 @@ export function RepoPickerModal({
 											<span className="font-mono text-xs">{r.full_name}</span>
 											{r.private && (
 												<span className="flex items-center gap-1 text-text-2 text-xs">
-													<Lock className="size-3" /> private
+													<Lock className="size-3" /> {t('repoPicker.private')}
 												</span>
 											)}
 										</button>
@@ -221,7 +281,7 @@ export function RepoPickerModal({
 					) : (
 						<>
 							<Input
-								label="Repository name"
+								label={t('repoPicker.newName')}
 								placeholder="my-new-service"
 								value={newRepoName}
 								onChange={(e) => setNewRepoName(e.target.value)}
@@ -233,7 +293,7 @@ export function RepoPickerModal({
 									checked={newRepoPrivate}
 									onChange={(e) => setNewRepoPrivate(e.target.checked)}
 								/>
-								Private repository
+								{t('repoPicker.newPrivate')}
 							</label>
 						</>
 					)}
@@ -263,7 +323,7 @@ export function RepoPickerModal({
 								onClick={() => switchToLinkExisting(createError.owner, createError.name)}
 								data-testid="repo-picker-link-existing"
 							>
-								Link existing instead
+								{t('repoPicker.linkExistingInstead')}
 							</Button>
 						</div>
 					)}
@@ -276,7 +336,7 @@ export function RepoPickerModal({
 							shortcutFire={false}
 							onClick={() => onOpenChange(false)}
 						>
-							Cancel
+							{t('common.cancel')}
 						</Button>
 						<Button
 							type="submit"
@@ -285,7 +345,7 @@ export function RepoPickerModal({
 							data-testid="repo-picker-submit"
 						>
 							{createRepo.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-							{mode === 'link' ? 'Link repo' : 'Create repo'}
+							{mode === 'link' ? t('repoPicker.submitLink') : t('repoPicker.submitCreate')}
 						</Button>
 					</div>
 				</form>

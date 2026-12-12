@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 
 export interface GitHubSimRepo {
 	id: number;
@@ -57,6 +57,11 @@ export interface GitHubSimState {
 	token: string;
 	user: GitHubSimUser;
 	orgs: GitHubSimOrg[];
+	/**
+	 * When set, `/user/orgs` answers with this status and message instead of the
+	 * list, as GitHub does for a token that lacks the scope or was revoked.
+	 */
+	orgsFailure: { status: 403 | 401 | 500; message: string } | null;
 	repos: GitHubSimRepo[];
 	signingKeys: SigningKey[];
 	authKeys: AuthKey[];
@@ -88,6 +93,7 @@ export async function createGitHubSim(): Promise<GitHubSim> {
 		token: 'gho_sim_test_token',
 		user: { id: 9001, login: 'sim-user', avatar_url: '', email: 'sim@hezo.test' },
 		orgs: [],
+		orgsFailure: null,
 		repos: [],
 		signingKeys: [],
 		authKeys: [],
@@ -156,20 +162,45 @@ export async function createGitHubSim(): Promise<GitHubSim> {
 		return c.json(state.user);
 	});
 
+	// One page of a list, as GitHub serves it: `per_page` (default 30, max 100)
+	// and `page` from the query, and a `Link` header naming the next page while
+	// there is one.
+	const paged = <T>(c: Context, items: T[]) => {
+		const url = new URL(c.req.url);
+		const perPage = Math.min(Number(url.searchParams.get('per_page') ?? 30) || 30, 100);
+		const page = Math.max(Number(url.searchParams.get('page') ?? 1) || 1, 1);
+		const start = (page - 1) * perPage;
+		if (start + perPage < items.length) {
+			const next = new URL(`${url.pathname}${url.search}`, baseUrl);
+			next.searchParams.set('page', String(page + 1));
+			c.header('Link', `<${next.toString()}>; rel="next"`);
+		}
+		return c.json(items.slice(start, start + perPage));
+	};
+
 	app.get('/user/orgs', (c) => {
 		if (!isAuthed(c.req.header('Authorization'))) return c.json({ message: 'Unauthorized' }, 401);
-		return c.json(state.orgs);
+		if (state.orgsFailure) {
+			return c.json({ message: state.orgsFailure.message }, state.orgsFailure.status);
+		}
+		return paged(c, state.orgs);
 	});
 
 	app.get('/user/repos', (c) => {
 		if (!isAuthed(c.req.header('Authorization'))) return c.json({ message: 'Unauthorized' }, 401);
-		return c.json(state.repos.filter((r) => r.owner.login === state.user.login));
+		return paged(
+			c,
+			state.repos.filter((r) => r.owner.login === state.user.login),
+		);
 	});
 
 	app.get('/orgs/:owner/repos', (c) => {
 		if (!isAuthed(c.req.header('Authorization'))) return c.json({ message: 'Unauthorized' }, 401);
 		const owner = c.req.param('owner');
-		return c.json(state.repos.filter((r) => r.owner.login === owner));
+		return paged(
+			c,
+			state.repos.filter((r) => r.owner.login === owner),
+		);
 	});
 
 	app.get('/repos/:owner/:repo', (c) => {
@@ -355,6 +386,7 @@ export async function createGitHubSim(): Promise<GitHubSim> {
 			if (partial.token) state.token = partial.token;
 			if (partial.user) state.user = partial.user;
 			if (partial.orgs) state.orgs = partial.orgs;
+			if (partial.orgsFailure !== undefined) state.orgsFailure = partial.orgsFailure;
 			if (partial.repos) state.repos = partial.repos;
 			if (partial.signingKeys) state.signingKeys = partial.signingKeys;
 			if (partial.authKeys) state.authKeys = partial.authKeys;

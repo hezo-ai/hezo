@@ -66,6 +66,11 @@ export function useGitHubOrgs(projectId: string, oauthConnectionId: string | nul
 				`/api/projects/${projectId}/oauth-connections/${oauthConnectionId}/orgs`,
 			),
 		enabled: !!oauthConnectionId,
+		// Org access changes on GitHub, outside Hezo (an org approves the app, an
+		// invite is accepted), so every open asks again, and so does coming back
+		// to the tab from GitHub.
+		staleTime: 0,
+		refetchOnWindowFocus: true,
 	});
 }
 

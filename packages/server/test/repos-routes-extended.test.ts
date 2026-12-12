@@ -196,6 +196,22 @@ describe('GET /oauth-connections/:id/orgs', () => {
 		);
 		expect(res.status).toBe(404);
 	});
+
+	it("returns 502 with GitHub's reason when GitHub refuses the org list", async () => {
+		sim.seed({ orgsFailure: { status: 403, message: 'Missing read:org scope' } });
+		try {
+			const res = await app.request(
+				`/api/projects/${projectId}/oauth-connections/${githubConnId}/orgs`,
+				{ headers: authHeader(token) },
+			);
+			expect(res.status).toBe(502);
+			const body = (await res.json()) as { error: { code: string; message: string } };
+			expect(body.error.code).toBe('GITHUB_UPSTREAM_ERROR');
+			expect(body.error.message).toContain('Missing read:org scope');
+		} finally {
+			sim.seed({ orgsFailure: null });
+		}
+	});
 });
 
 describe('GET /oauth-connections/:id/repos', () => {
