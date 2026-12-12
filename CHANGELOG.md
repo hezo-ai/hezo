@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.86.0 - 2026-12-12
+
+### Features
+
+- **chat:** show the queue's Send now as an icon-only button ([#1244](https://github.com/hezo-ai/hezo/pull/1244))
+- **chat:** send queued messages now from the Up next line ([#1243](https://github.com/hezo-ai/hezo/pull/1243))
+
+### Bug Fixes
+
+- **repos:** refresh the GitHub owner list and explain missing orgs ([#1245](https://github.com/hezo-ai/hezo/pull/1245))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.85.0...0.86.0
+
 ## 0.85.0 - 2026-12-12
 
 ### Features
