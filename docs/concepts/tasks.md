@@ -83,6 +83,12 @@ waiting for a human reply. The task stays in progress until you answer
 with a comment on the task itself, or answer a card on it (for example, Approve or Deny on a
 suggestion). You can always close a task yourself, answered or not.
 
+Your inbox shows one card per task, with the number of questions it holds. On the task page
+a comment whose question you have not seen carries a red **@** beside its time. The side panel
+lists those questions, and **Next** beside **Comments** takes you through them. A question
+counts as seen once its line has been on your screen for about a second. Opening the card
+does not mark it.
+
 Agents can pass a task back and forth between them, but only so many times in a row. After
 8 rounds without a reply from you, Hezo stops running any agent on the task and puts a
 notice in your inbox. The notice names the agents, the number of rounds and the tokens they
@@ -259,6 +265,12 @@ change its parent, or promote it to a top-level task of its own. You can do this
 Parent field on the task page, and agents can do it through the `update_task` tool. Moving
 a task is always better than cancelling it and filing a duplicate, which leaves a dead task
 on the board and breaks the thread of what actually happened.
+
+**One task can replace another.** When new work takes over from an old task, open the old one
+and select **Supersede**, then pick the open task that carries the work on. Hezo cancels the
+old task, keeps its comments, and links the two pages to each other. Tasks that waited on the
+old one wait on the new one instead, and the old task's unseen questions leave your inbox.
+Close or move any open sub-tasks first. Re-opening the old task removes the link.
 
 Four moves are rejected, because each would produce a board that lies about the work:
 

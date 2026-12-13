@@ -4,6 +4,7 @@ import {
 	ApprovalStatus,
 	ApprovalType,
 	CommentContentType,
+	OPEN_TASK_STATUSES,
 	TaskStatus,
 	TERMINAL_TASK_STATUSES,
 } from '@hezo/shared';
@@ -261,28 +262,27 @@ export async function resolveParentAssignment(
 // gating on them would strand the parent permanently. This mirrors
 // `hasOpenBlockers` in dependencies.ts, where a terminal upstream satisfies a
 // dependency.
-const OPEN_CHILD_STATUSES = [TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.Blocked];
-
+/** `action` is what the caller wants to do to the task, as it reads after "Cannot". */
 export async function assertChildrenAllClosed(
 	db: Db,
 	teamId: string,
 	taskId: string,
+	action = 'mark this task done',
 ): Promise<Check> {
-	const placeholders = OPEN_CHILD_STATUSES.map((_, i) => `$${i + 3}::task_status`).join(', ');
 	const r = await db.query<{ identifier: string; status: string }>(
 		`SELECT identifier, status::text AS status
 		 FROM tasks
-		 WHERE parent_task_id = $1 AND team_id = $2 AND status IN (${placeholders})
+		 WHERE parent_task_id = $1 AND team_id = $2 AND status = ANY($3::task_status[])
 		 ORDER BY created_at ASC
 		 LIMIT 3`,
-		[taskId, teamId, ...OPEN_CHILD_STATUSES],
+		[taskId, teamId, OPEN_TASK_STATUSES],
 	);
 	if (r.rows.length === 0) return { ok: true };
 	const blockers = r.rows.map((c) => `${c.identifier} (${c.status})`).join(', ');
 	const plural = r.rows.length > 1 ? 's' : '';
 	return {
 		ok: false,
-		message: `Cannot mark this task done — sub-task${plural} still open: ${blockers}. Sub-tasks must reach 'done' or 'cancelled' first.`,
+		message: `Cannot ${action} — sub-task${plural} still open: ${blockers}. Sub-tasks must reach 'done' or 'cancelled' first.`,
 	};
 }
 

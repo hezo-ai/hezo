@@ -1,45 +1,18 @@
-import type { CommentContentType, GoalHealth, ProjectProgress } from './common.js';
+import type { AdminAskGroup } from './common.js';
 
 /**
- * Rows the dashboard's capped lists render before deferring to their full page.
- *
- * The two numbers are chosen together, not independently: the in-progress list is the left
- * column's floor and the goals card is the right column's, so they are what makes the two
- * columns bottom out level. Changing one without the other unbalances the grid.
+ * Outcomes the dashboard's work-in-flight list shows before it defers to the
+ * task list. Chosen together with the goals card's slots: the two lists are what
+ * the left and right columns are measured by, so they set where each one ends.
  */
-export const DASHBOARD_IN_PROGRESS_LIMIT = 7;
+export const DASHBOARD_OUTCOME_LIMIT = 6;
 /**
  * Slots in the goals card. With more goals than this the last slot becomes a "+N more" link,
  * so the card's height is the same whether a project has four goals or forty.
  */
 export const DASHBOARD_GOAL_SLOTS = 4;
 
-/** Compact task row for the dashboard in-progress list. */
-export interface ProjectDashboardTask {
-	id: string;
-	identifier: string;
-	title: string;
-	status: string;
-	assignee_name: string | null;
-	assignee_slug: string | null;
-	has_active_run: boolean;
-	queued_wakeup: {
-		reason: 'task_busy' | 'project_at_capacity' | 'agent_running';
-		since: string;
-		blocker_task_id: string | null;
-		blocker_identifier: string | null;
-		blocker_project_slug: string | null;
-	} | null;
-}
-
-/** Compact goal row for the dashboard goals preview. */
-export interface ProjectDashboardGoal {
-	id: string;
-	title: string;
-	progress_percent: number;
-	health: GoalHealth;
-}
-
+/** A pending approval, as the dashboard lists it. */
 export interface ProjectDashboardApproval {
 	id: string;
 	type: string;
@@ -56,59 +29,19 @@ export interface ProjectDashboardApproval {
 	payload_run_comment_public_id: string | null;
 }
 
-/** An unread admin-inbox row; `content_type` says what is being asked for. */
-export interface ProjectDashboardMention {
-	id: string;
-	task_id: string;
-	task_identifier: string;
-	task_title: string;
-	comment_public_id: string;
-	content_type: CommentContentType;
-	credential_name: string | null;
-	/** One line of the comment body, Markdown stripped - render it as plain text. */
-	snippet: string;
-	/**
-	 * A system notice's own fields, so the row reads in the viewer's language;
-	 * `snippet` is its English fallback. Null on every other kind.
-	 */
-	notice: Record<string, unknown> | null;
-	author_display_name: string;
-	created_at: string;
-}
-
 /**
- * One dashboard action item. These are exactly the project inbox's *unread*
- * rows, so the widget's "Open inbox" link lands on what it just listed, and an
- * item leaves the dashboard when the admin reads it - it stays in the inbox.
+ * What waits on the admin in one project. These are the cards the project inbox
+ * shows as unread, so the dashboard's "Open inbox" link lands on what it just
+ * listed, and an item leaves the dashboard once viewed. The two lists are
+ * capped; the counts are not.
  */
-export type ProjectDashboardNeedsYouItem =
-	| { kind: 'approval'; created_at: string; approval: ProjectDashboardApproval }
-	| { kind: 'mention'; created_at: string; mention: ProjectDashboardMention };
-
-/** A team agent currently running, with its active task when known. */
-export interface ProjectDashboardRunningAgent {
-	id: string;
-	slug: string;
-	title: string;
-	icon_url: string | null;
-	task_id: string | null;
-	task_identifier: string | null;
-	/** False when the active run's task belongs to another project (e.g. HQ agent on a team task). */
-	task_in_current_project: boolean;
-	run_status: 'running' | 'queued' | null;
-}
-
-/** Aggregated at-a-glance payload for the per-project Dashboard page. */
-export interface ProjectDashboard {
-	is_internal: boolean;
-	open_task_count: number;
-	running_agents_count: number;
-	running_agents: ProjectDashboardRunningAgent[];
-	last_activity_at: string;
-	container_status: 'creating' | 'running' | 'stopping' | 'stopped' | 'error' | null;
-	progress: ProjectProgress | null;
-	goals: ProjectDashboardGoal[];
-	in_progress_tasks: ProjectDashboardTask[];
-	needs_you: ProjectDashboardNeedsYouItem[];
-	action_count: number;
+export interface ProjectNeedsYou {
+	ask_groups: AdminAskGroup[];
+	approvals: ProjectDashboardApproval[];
+	/** Cards: tasks with an unread ask, plus pending approvals. */
+	card_count: number;
+	/** Tasks with an unread ask. */
+	task_count: number;
+	/** Unread asks across those tasks. */
+	ask_count: number;
 }

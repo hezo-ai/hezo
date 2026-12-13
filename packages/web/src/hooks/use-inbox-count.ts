@@ -1,21 +1,7 @@
-import type { ProjectDashboardNeedsYouItem } from '@hezo/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { queryKeys } from '../lib/query-keys';
 import { useAllVisibleProjects } from './use-projects';
-
-export interface NeedsYouResponse {
-	items: ProjectDashboardNeedsYouItem[];
-	action_count: number;
-}
-
-export function useNeedsYou(projectId: string) {
-	return useQuery({
-		queryKey: queryKeys.projects.needsYou(projectId),
-		queryFn: () => api.get<NeedsYouResponse>(`/api/projects/${projectId}/inbox/needs-you`),
-		enabled: !!projectId,
-	});
-}
 
 export function useInboxUnreadCount(projectId: string, enabled = true) {
 	return useQuery({
@@ -26,7 +12,7 @@ export function useInboxUnreadCount(projectId: string, enabled = true) {
 }
 
 /**
- * Per-project unread inbox counts keyed by project slug, for every visible
+ * Per-project counts of unread inbox cards keyed by project slug, for every visible
  * project. Backs both the global inbox total and the per-avatar rail badges.
  * Shares per-project query keys with useInboxUnreadCount so WebSocket-driven
  * invalidations keep every consumer live.

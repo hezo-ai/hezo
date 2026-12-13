@@ -39,14 +39,11 @@ function ProjectProgressHelp() {
 }
 
 /**
- * The Captain-maintained progress narrative, full width under the metric strip. It is the only
- * prose on the dashboard, which is why it gets the width rather than a rail: everything below it
- * is a list.
+ * The Captain-maintained progress narrative, the only prose on the dashboard.
  *
  * Collapsed by default to the bold lead line and expandable to the full narrative, mirroring how
  * agent descriptions are shown. Collapsed is the default deliberately - a long summary would
- * otherwise push the action items below the fold, which is the one thing on the page that is
- * genuinely waiting on the reader.
+ * otherwise push the lists around it out of sight.
  */
 export function ProjectProgressSummary({ projectId }: { projectId: string }) {
 	const { t } = useI18n();

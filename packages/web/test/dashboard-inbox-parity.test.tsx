@@ -1,9 +1,10 @@
-// Both dashboards head their action-item list with a link to an inbox, so they
-// list exactly that inbox's *unread* rows - never one it cannot show, and never
-// one the admin has already read. Each spec seeds the same three shapes (a
-// pending approval, an unread @admin mention, and an unanswered credential
-// request) and checks the dashboard, the inbox, and what reading a row does to
-// each. Component tier: no layout, viewport or WebSocket behaviour involved.
+// Both dashboards lead with what needs the admin and a link to an inbox, so they
+// list exactly that inbox's *unread* cards - never one it cannot show, and never
+// one the admin has already viewed. Each spec seeds the same three shapes (a
+// pending approval, and an unread @admin mention and an unanswered credential
+// request that share a task, so a card) and checks the dashboard, the inbox, and
+// what viewing the asks does to each. Component tier: no layout, viewport or
+// WebSocket behaviour involved.
 
 import { ApprovalType } from '@hezo/shared';
 import { waitFor } from '@testing-library/react';
@@ -77,7 +78,7 @@ async function seedAllThree(): Promise<{ slug: string }> {
 	return { slug: project.slug };
 }
 
-test('the project dashboard lists exactly the unread rows its inbox shows', async () => {
+test('the project dashboard lists exactly the unread cards its inbox shows', async () => {
 	const ref = { slug: '' };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -91,15 +92,15 @@ test('the project dashboard lists exactly the unread rows its inbox shows', asyn
 		params: { projectId: ref.slug },
 	});
 
-	const section = await findByTestId('dashboard-action-items', undefined, {
+	const section = await findByTestId('dashboard-needs-you', undefined, {
 		timeout: 20_000,
 	});
-	await waitFor(() => expect(section.textContent).toContain('Action items · 3'));
-	expect(section.querySelectorAll('[data-testid="dashboard-action-item"]')).toHaveLength(3);
+	await waitFor(() => expect(section.textContent).toContain('2 asks on 1 task · 1 approval'));
+	expect(section.querySelectorAll('[data-testid="dashboard-needs-you-row"]')).toHaveLength(2);
 	expect(section.textContent).toContain('drafted a plan to review');
-	expect(section.textContent).toContain('please confirm the rollout window');
-	// The credential request reads as what it asks for.
-	expect(section.textContent).toContain(`provide ${CREDENTIAL_NAME}`);
+	expect(section.textContent).toContain('Parity work');
+	// The task's newest ask speaks for it, and reads as what it asks for.
+	expect(section.textContent).toContain(`Provide ${CREDENTIAL_NAME}`);
 
 	await router.navigate({
 		to: '/projects/$projectId/inbox',
@@ -109,13 +110,13 @@ test('the project dashboard lists exactly the unread rows its inbox shows', asyn
 	await findByTestId('approval-card', undefined, { timeout: 20_000 });
 	await waitFor(() => {
 		expect(document.body.querySelectorAll('[data-testid="approval-card"]')).toHaveLength(1);
-		expect(document.body.querySelectorAll('[data-testid="mention-card"]')).toHaveLength(2);
+		expect(document.body.querySelectorAll('[data-testid="ask-group-card"]')).toHaveLength(1);
 	});
-	expect(document.body.textContent).toContain(`provide ${CREDENTIAL_NAME}`);
-	expect(document.body.textContent).toContain('credential');
+	expect(document.body.textContent).toContain(`Provide ${CREDENTIAL_NAME}`);
+	expect(document.body.textContent).toContain('needs you to provide access');
 });
 
-test('each dashboard action item is a whole-row link to the item it names', async () => {
+test('each needs-you row is a whole-row link to the item it names', async () => {
 	const ref = { slug: '' };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -129,15 +130,15 @@ test('each dashboard action item is a whole-row link to the item it names', asyn
 		params: { projectId: ref.slug },
 	});
 
-	const section = await findByTestId('dashboard-action-items', undefined, {
+	const section = await findByTestId('dashboard-needs-you', undefined, {
 		timeout: 20_000,
 	});
-	await waitFor(() => expect(section.textContent).toContain('Action items · 3'));
+	await waitFor(() => expect(section.textContent).toContain('2 asks on 1 task · 1 approval'));
 
 	const rows = [
-		...section.querySelectorAll<HTMLAnchorElement>('[data-testid="dashboard-action-item"]'),
+		...section.querySelectorAll<HTMLAnchorElement>('[data-testid="dashboard-needs-you-row"]'),
 	];
-	expect(rows).toHaveLength(3);
+	expect(rows).toHaveLength(2);
 	// The row *is* the control - clicking anywhere on it navigates - so it must
 	// be the anchor itself and must carry no nested one to swallow the click.
 	for (const row of rows) {
@@ -145,14 +146,14 @@ test('each dashboard action item is a whole-row link to the item it names', asyn
 		expect(row.querySelector('a')).toBeNull();
 	}
 
-	// The approval opens the inbox where it is resolved; the mention and the
-	// credential request each land on their own comment.
+	// The approval opens the inbox where it is resolved; the task opens on the
+	// comment holding its oldest unread ask.
 	const hrefs = rows.map((row) => row.getAttribute('href') ?? '');
 	expect(hrefs.filter((h) => h.endsWith(`/projects/${ref.slug}/inbox`))).toHaveLength(1);
-	expect(hrefs.filter((h) => /\/tasks\/[a-z0-9]+-\d+#comment-/i.test(h))).toHaveLength(2);
+	expect(hrefs.filter((h) => /\/tasks\/[a-z0-9]+-\d+#comment-/i.test(h))).toHaveLength(1);
 });
 
-test('reading a credential request in the inbox drops it from the dashboard', async () => {
+test('viewing the asks on the task drops it from the dashboard', async () => {
 	const ref = { slug: '' };
 	const { findByTestId, router, user } = await renderApp({
 		initialPath: '/',
@@ -167,35 +168,36 @@ test('reading a credential request in the inbox drops it from the dashboard', as
 		to: '/projects/$projectId/dashboard',
 		params: { projectId: ref.slug },
 	});
-	const warm = await findByTestId('dashboard-action-items', undefined, { timeout: 20_000 });
-	await waitFor(() => expect(warm.textContent).toContain('Action items · 3'));
+	const warm = await findByTestId('dashboard-needs-you', undefined, { timeout: 20_000 });
+	await waitFor(() => expect(warm.textContent).toContain('2 asks on 1 task · 1 approval'));
 
-	await router.navigate({
-		to: '/projects/$projectId/inbox',
-		params: { projectId: ref.slug },
-	});
-
-	await findByTestId('approval-card', undefined, { timeout: 20_000 });
-	const credentialCard = await waitFor(() => {
-		const card = [...document.body.querySelectorAll('[data-testid="mention-card"]')].find((el) =>
-			el.textContent?.includes(CREDENTIAL_NAME),
-		);
-		if (!card) throw new Error('credential card not rendered yet');
-		return card;
-	});
-	await user.click(credentialCard);
+	const row = [
+		...warm.querySelectorAll<HTMLAnchorElement>('[data-testid="dashboard-needs-you-row"]'),
+	].find((el) => el.textContent?.includes('Parity work'));
+	await user.click(row as HTMLAnchorElement);
+	await waitFor(
+		async () => {
+			const unread = await getTestContext().db.query(
+				'SELECT 1 FROM admin_mentions WHERE read_at IS NULL',
+			);
+			expect(unread.rows).toHaveLength(0);
+		},
+		{ timeout: 10_000 },
+	);
 
 	await router.navigate({
 		to: '/projects/$projectId/dashboard',
 		params: { projectId: ref.slug },
 	});
 
-	const section = await findByTestId('dashboard-action-items', undefined, {
+	const section = await findByTestId('dashboard-needs-you', undefined, {
 		timeout: 20_000,
 	});
-	// Read, so off the action items — the approval and the mention remain.
-	await waitFor(() => expect(section.textContent).toContain('Action items · 2'));
-	expect(section.textContent).not.toContain(CREDENTIAL_NAME);
+	// Viewed, so off the list — only the approval remains.
+	await waitFor(() => {
+		expect(section.textContent).toContain('1 approval');
+		expect(section.textContent).not.toContain('Parity work');
+	});
 
 	// Still in the inbox, under All rather than Unread.
 	await router.navigate({
@@ -213,7 +215,7 @@ test('reading a credential request in the inbox drops it from the dashboard', as
 	await waitFor(() => expect(document.body.textContent).toContain(CREDENTIAL_NAME));
 });
 
-test('the global dashboard lists exactly the unread rows the global inbox shows', async () => {
+test('the global dashboard lists exactly the unread cards the global inbox shows', async () => {
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
 		seed: async () => {
@@ -224,18 +226,18 @@ test('the global dashboard lists exactly the unread rows the global inbox shows'
 	await router.navigate({ to: '/home' });
 
 	const section = await findByTestId('home-needs-you', undefined, { timeout: 20_000 });
-	await waitFor(() => expect(section.textContent).toContain('Needs you · 3'));
-	expect(section.querySelectorAll('[data-testid="home-needs-you-row"]')).toHaveLength(3);
-	expect(section.textContent).toContain(`provide ${CREDENTIAL_NAME}`);
+	await waitFor(() => expect(section.textContent).toContain('Needs you · 2'));
+	expect(section.querySelectorAll('[data-testid="home-needs-you-row"]')).toHaveLength(2);
+	expect(section.textContent).toContain(`Provide ${CREDENTIAL_NAME}`);
 
 	await router.navigate({ to: '/home/inbox' });
 
 	await findByTestId('approval-card', undefined, { timeout: 20_000 });
 	await waitFor(() => {
 		expect(document.body.querySelectorAll('[data-testid="approval-card"]')).toHaveLength(1);
-		expect(document.body.querySelectorAll('[data-testid="mention-card"]')).toHaveLength(2);
+		expect(document.body.querySelectorAll('[data-testid="ask-group-card"]')).toHaveLength(1);
 	});
-	expect(document.body.textContent).toContain(`provide ${CREDENTIAL_NAME}`);
+	expect(document.body.textContent).toContain(`Provide ${CREDENTIAL_NAME}`);
 });
 
 // A run-failure notice is a `strategy` approval carrying an `agent_error`
@@ -289,10 +291,10 @@ test('a run-failure notice reads as a failure and opens the run on both dashboar
 		to: '/projects/$projectId/dashboard',
 		params: { projectId: ref.slug },
 	});
-	const section = await findByTestId('dashboard-action-items', undefined, { timeout: 20_000 });
+	const section = await findByTestId('dashboard-needs-you', undefined, { timeout: 20_000 });
 	await waitFor(() => expect(section.textContent).toContain('hit an error'));
 	expect(section.textContent).not.toContain('strategy decision');
-	const row = section.querySelector<HTMLAnchorElement>('[data-testid="dashboard-action-item"]');
+	const row = section.querySelector<HTMLAnchorElement>('[data-testid="dashboard-needs-you-row"]');
 	expect(row?.tagName).toBe('A');
 	expect(row?.querySelector('a')).toBeNull();
 	expect(row?.getAttribute('href')).toBe(expectedHref);
@@ -301,5 +303,5 @@ test('a run-failure notice reads as a failure and opens the run on both dashboar
 	const homeRow = await findByTestId('home-needs-you-row', undefined, { timeout: 20_000 });
 	await waitFor(() => expect(homeRow.textContent).toContain('hit an error'));
 	expect(homeRow.textContent).not.toContain('strategy decision');
-	expect(homeRow.querySelector('a')?.getAttribute('href')).toBe(expectedHref);
+	expect(homeRow.getAttribute('href')).toBe(expectedHref);
 });

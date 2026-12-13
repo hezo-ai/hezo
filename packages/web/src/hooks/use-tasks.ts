@@ -4,7 +4,7 @@ import {
 	type TaskSection,
 	type TaskSectionsOpen,
 } from '@hezo/shared';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -73,12 +73,13 @@ export interface Task {
 	total_duration_seconds: number;
 	/** Tokens the task's runs used: input, cached input included, plus output. */
 	total_tokens: number;
-	has_unread_admin_mention: boolean;
+	/** Asks on the task the viewing admin has not seen yet. List rows only. */
+	unread_ask_count: number;
 	/**
 	 * The task is parked on the admin: an unread inbox row for the viewing admin, or
 	 * an ask comment (hire, goal, repo-setup card, credential request) nobody has
 	 * answered. This is the list's second ordering tier, below active runs. List rows
-	 * only, like `has_unread_admin_mention`.
+	 * only, like `unread_ask_count`.
 	 */
 	admin_action_pending: boolean;
 	last_run_status: 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | null;
@@ -93,6 +94,8 @@ export interface Task {
 	last_run_comment_public_id: string | null;
 	queued_wakeup: QueuedWakeup | null;
 	parent_task_id: string | null;
+	/** The parent's `PREFIX-n` handle. List rows only. */
+	parent_identifier?: string | null;
 	labels: string[];
 	progress_summary: string | null;
 	rules: string | null;
@@ -103,6 +106,12 @@ export interface Task {
 	 * single-task endpoint returns it, hence optional.
 	 */
 	sections_open?: TaskSectionsOpen;
+	/** The task that took this one's work over. Single-task endpoint only, as are the next two. */
+	superseded_by_identifier?: string | null;
+	/** The tasks this one took over from. */
+	supersedes?: string[];
+	/** Open tasks that wait on this one. */
+	waiting_task_count?: number;
 	project_name: string | null;
 	project_slug: string | null;
 	comment_count: number;
@@ -125,7 +134,8 @@ export interface TaskFilters {
 export function useTasks(
 	projectId: string,
 	filters?: TaskFilters,
-	options?: { enabled?: boolean },
+	/** `keepPrevious` holds the last rows on screen while a new filter loads. */
+	options?: { enabled?: boolean; keepPrevious?: boolean },
 ) {
 	return useQuery({
 		queryKey: queryKeys.projects.tasksFiltered(projectId, filters),
@@ -134,6 +144,7 @@ export function useTasks(
 			return api.getPaginated<Task>(`/api/projects/${projectId}/tasks`, params);
 		},
 		enabled: options?.enabled ?? true,
+		placeholderData: options?.keepPrevious ? keepPreviousData : undefined,
 	});
 }
 
@@ -267,6 +278,18 @@ export function useUpdateTask(projectId: string, taskId: string) {
 			errorMessage: 'Failed to update task',
 		},
 	);
+}
+
+/** Close a task in favour of another open one, named by its identifier. */
+export function useSupersedeTask(projectId: string, taskId: string) {
+	return useMutation({
+		mutationFn: (replacement: string) =>
+			api.post<Task>(`/api/projects/${projectId}/tasks/${taskId}/supersede`, {
+				superseded_by: replacement,
+			}),
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: queryKeys.projects.tasks(projectId) }),
+	});
 }
 
 /**

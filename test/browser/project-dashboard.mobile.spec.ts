@@ -56,7 +56,7 @@ test.describe('Project dashboard — mobile (390px)', () => {
 		await page.goto(`/projects/${freshWorkspace.projectSlug}/dashboard`);
 		await waitForPageLoad(page);
 
-		const work = page.getByTestId('dashboard-in-progress');
+		const work = page.getByTestId('dashboard-work-in-flight');
 		const agents = page.getByTestId('dashboard-active-agents');
 		await expect(work).toBeVisible({ timeout: 20_000 });
 		await expect(agents).toBeVisible();

@@ -167,7 +167,7 @@ describe('MCP create_comment / update_comment warn on narrated active mentions',
 		agentToken: string,
 		name: string,
 		args: Record<string, unknown>,
-	): Promise<{ id?: string; warning?: string; error?: string }> {
+	): Promise<{ id?: string; warning?: string; error?: string; wake?: { woke: string[] } }> {
 		return (await callMcpTool(app, agentToken, name, args)) as {
 			id?: string;
 			warning?: string;
@@ -213,7 +213,7 @@ describe('MCP create_comment / update_comment warn on narrated active mentions',
 		await safeClose(db);
 	});
 
-	it('warns on a narrated @admin mention and offers the backticked fix', async () => {
+	it('stays quiet about a narrated @admin when the same comment really asks the admin', async () => {
 		const taskId = await insertTask(architectId, 'Narrated admin mention');
 		const result = await callTool(await agentTokenFor(productLeadId, taskId), 'create_comment', {
 			project: projectId,
@@ -223,11 +223,34 @@ describe('MCP create_comment / update_comment warn on narrated active mentions',
 				'an @admin mention with no human reply.',
 		});
 		expect(result.error).toBeUndefined();
-		expect(result.warning).toBeDefined();
-		expect(result.warning).toContain('@admin');
-		expect(result.warning).toContain('backticks');
-		// The self-defeating consequence is called out explicitly for @admin.
-		expect(result.warning).toContain('blocks this task from going done');
+		expect(result.warning).toBeUndefined();
+		expect(result.wake?.woke).toEqual(['admin']);
+	});
+
+	it('lands no inbox row for an @admin that only reports, and says so in the receipt', async () => {
+		for (const content of [
+			'Did not re-ping @admin.',
+			'The @admin mention in the earlier report is still open.',
+		]) {
+			const taskId = await insertTask(architectId, 'Reported admin mention');
+			const result = await callTool(await agentTokenFor(productLeadId, taskId), 'create_comment', {
+				project: projectId,
+				task_id: taskId,
+				content,
+			});
+			expect(result.error).toBeUndefined();
+			expect(result.wake).toEqual({
+				woke: [],
+				named_not_woken: ['admin'],
+				strands_handoff: false,
+			});
+			expect(result.warning).toContain("did not reach the admin's inbox");
+			const rows = await db.query<{ c: number }>(
+				`SELECT COUNT(*)::int AS c FROM admin_mentions WHERE comment_id = $1`,
+				[result.id],
+			);
+			expect(rows.rows[0].c).toBe(0);
+		}
 	});
 
 	it('does not warn when the narrated token is backticked, and the real ask still notifies', async () => {

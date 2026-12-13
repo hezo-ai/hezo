@@ -1,18 +1,20 @@
+import { TaskStatus } from '@hezo/shared';
 import { KeyRound } from 'lucide-react';
+import { useNeedsYou } from '../../hooks/use-ask-groups';
 import { useGoals } from '../../hooks/use-goals';
-import { useNeedsYou } from '../../hooks/use-inbox-count';
 import { useProject, useProjectMeta } from '../../hooks/use-projects';
+import { useTasks } from '../../hooks/use-tasks';
 import { useI18n } from '../../lib/i18n';
 import { Card } from '../ui/card';
 import { EmptyState } from '../ui/empty-state';
-import { ActionItems } from './action-items';
 import { ActiveAgentsStrip } from './active-agents-strip';
 import { DashboardGoals } from './dashboard-goals';
 import { DashboardMetrics } from './dashboard-metrics';
 import { DashboardSpend } from './dashboard-spend';
-import { InProgressTasks } from './in-progress-tasks';
+import { NeedsYou } from './needs-you';
 import { ProjectProgressSummary } from './progress-summary';
 import { ProgressUpdateRuns } from './progress-update-runs';
+import { WorkInFlight } from './work-in-flight';
 
 function DashboardSkeleton() {
 	return (
@@ -29,8 +31,8 @@ function DashboardSkeleton() {
  * The project's home page, and the only place its progress is reported.
  *
  * The page reads as four bands, each answering a different question: the metric strip says what
- * state the project is in, the Captain's summary says what that state means, the two columns
- * carry the work and the readouts, and the heartbeat history at the bottom says where the summary
+ * state the project is in, the next band says what waits on the reader, the two columns carry the
+ * work and the readouts, and the heartbeat history at the bottom says where the Captain's summary
  * came from.
  *
  * HQ has neither goals nor a progress summary, so it renders the same page minus those bands
@@ -43,10 +45,12 @@ export function ProjectDashboardView({ projectId }: { projectId: string }) {
 	const { data: needsYou } = useNeedsYou(projectId);
 	const isInternal = project?.is_internal ?? projectMeta?.is_internal ?? false;
 	const { data: goals } = useGoals(projectId, { enabled: !isInternal });
+	// Read for its total alone, which the metric strip and the work list both quote.
+	const { data: blocked } = useTasks(projectId, { status: TaskStatus.Blocked, per_page: '1' });
 
 	if (isLoading && !projectMeta) return <DashboardSkeleton />;
 
-	const actionRows = needsYou?.items ?? [];
+	const blockedCount = blocked?.meta.total ?? 0;
 
 	return (
 		<div className="flex flex-col gap-5" data-testid="project-dashboard">
@@ -59,22 +63,18 @@ export function ProjectDashboardView({ projectId }: { projectId: string }) {
 			<DashboardMetrics
 				projectId={projectId}
 				goals={goals ?? []}
-				actionCount={needsYou?.action_count ?? 0}
+				needsYou={needsYou}
+				blockedCount={blockedCount}
 				isInternal={isInternal}
 			/>
 
-			{!isInternal && <ProjectProgressSummary projectId={projectId} />}
-
-			<ActiveAgentsStrip projectId={projectId} />
+			<NeedsYou projectId={projectId} needsYou={needsYou} />
 
 			<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.55fr_1fr]">
 				<div className="flex min-w-0 flex-col gap-5">
-					<ActionItems
-						projectId={projectId}
-						rows={actionRows}
-						actionCount={needsYou?.action_count ?? 0}
-					/>
-					<InProgressTasks projectId={projectId} />
+					<WorkInFlight projectId={projectId} blockedCount={blockedCount} />
+					{!isInternal && <ProjectProgressSummary projectId={projectId} />}
+					<ActiveAgentsStrip projectId={projectId} />
 				</div>
 
 				{!isInternal && (
@@ -85,7 +85,7 @@ export function ProjectDashboardView({ projectId }: { projectId: string }) {
 				)}
 			</div>
 
-			{isInternal && actionRows.length === 0 && (
+			{isInternal && needsYou?.card_count === 0 && (
 				<Card>
 					<EmptyState
 						icon={<KeyRound className="h-5 w-5" />}

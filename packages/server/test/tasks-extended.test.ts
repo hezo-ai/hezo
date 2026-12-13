@@ -639,7 +639,7 @@ describe('single-task GET — active_run', () => {
 	});
 });
 
-describe('tasks list — has_unread_admin_mention', () => {
+describe('tasks list — unread_ask_count', () => {
 	const findTask = (data: any[], id: string) => data.find((i: any) => i.id === id);
 
 	async function adminUserId(): Promise<string> {
@@ -669,25 +669,25 @@ describe('tasks list — has_unread_admin_mention', () => {
 		return { commentId: comment.rows[0].id, mentionId: mention.rows[0].id };
 	}
 
-	it('flags only the task with an unread admin mention, and clears once read', async () => {
+	it('counts asks on the task that has them alone, and drops them once read', async () => {
 		const { commentId, mentionId } = await seedMention(taskBacklogHigh);
 		try {
 			let body = await listTeamTasks('per_page=50');
-			expect(findTask(body.data, taskBacklogHigh).has_unread_admin_mention).toBe(true);
-			// A task without a mention stays false.
-			expect(findTask(body.data, taskInProgressUrgent).has_unread_admin_mention).toBe(false);
+			expect(findTask(body.data, taskBacklogHigh).unread_ask_count).toBe(1);
+			// A task without one stays at zero.
+			expect(findTask(body.data, taskInProgressUrgent).unread_ask_count).toBe(0);
 
-			// Reading the mention clears the per-task flag.
+			// Reading the ask takes it off the count.
 			await db.query(`UPDATE admin_mentions SET read_at = now() WHERE id = $1`, [mentionId]);
 			body = await listTeamTasks('per_page=50');
-			expect(findTask(body.data, taskBacklogHigh).has_unread_admin_mention).toBe(false);
+			expect(findTask(body.data, taskBacklogHigh).unread_ask_count).toBe(0);
 		} finally {
 			await db.query(`DELETE FROM admin_mentions WHERE id = $1`, [mentionId]);
 			await db.query(`DELETE FROM task_comments WHERE id = $1`, [commentId]);
 		}
 	});
 
-	it('does not flag an archived mention', async () => {
+	it('does not count an archived ask', async () => {
 		const { commentId, mentionId } = await seedMention(taskBacklogHigh);
 		try {
 			await db.query(
@@ -695,7 +695,7 @@ describe('tasks list — has_unread_admin_mention', () => {
 				[mentionId],
 			);
 			const body = await listTeamTasks('per_page=50');
-			expect(findTask(body.data, taskBacklogHigh).has_unread_admin_mention).toBe(false);
+			expect(findTask(body.data, taskBacklogHigh).unread_ask_count).toBe(0);
 		} finally {
 			await db.query(`DELETE FROM admin_mentions WHERE id = $1`, [mentionId]);
 			await db.query(`DELETE FROM task_comments WHERE id = $1`, [commentId]);

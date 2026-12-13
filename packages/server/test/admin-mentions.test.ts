@@ -1,4 +1,4 @@
-import { CommentContentType } from '@hezo/shared';
+import { CommentContentType, type ProjectNeedsYou } from '@hezo/shared';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterKeyManager } from '../src/crypto/master-key';
@@ -45,6 +45,11 @@ async function mentionsForComment(commentId: string): Promise<MentionRow[]> {
 		[commentId],
 	);
 	return res.rows;
+}
+
+/** The ask each inbox card shows. */
+async function shownAsks<T = Record<string, unknown>>(res: Response): Promise<T[]> {
+	return ((await res.json()).data as Array<{ latest: T }>).map((group) => group.latest);
 }
 
 async function insertTask(assigneeId: string, title: string): Promise<string> {
@@ -286,7 +291,7 @@ describe('@admin fan-out via MCP create_comment', () => {
 	});
 });
 
-describe('GET /teams/:teamId/inbox/mentions', () => {
+describe('GET /projects/:projectId/inbox/ask-groups', () => {
 	it('returns the caller-scoped active mentions', async () => {
 		const taskIdLocal = await insertTask(captainId, 'Inbox listing test');
 		const { token: agentToken } = await mintAgentToken(
@@ -298,18 +303,18 @@ describe('GET /teams/:teamId/inbox/mentions', () => {
 		);
 		await mcpComment(agentToken, taskIdLocal, '@admin please weigh in here.');
 
-		const res = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const res = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
 		expect(res.status).toBe(200);
-		const data = (await res.json()).data as Array<{
+		const data = await shownAsks<{
 			task_id: string;
 			snippet: string;
 			read_at: string | null;
-		}>;
+		}>(res);
 		expect(data.length).toBeGreaterThan(0);
 		expect(data[0].task_id).toBe(taskIdLocal);
-		expect(data[0].snippet).toContain('please weigh in');
+		expect(data[0].snippet).toBe('Weigh in here.');
 		expect(data[0].read_at).toBeNull();
 	});
 
@@ -335,21 +340,21 @@ describe('GET /teams/:teamId/inbox/mentions', () => {
 			[archivedCommentId, testAdminUserId],
 		);
 
-		const active = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const active = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const activeRows = (await active.json()).data as Array<{ comment_id: string }>;
+		const activeRows = await shownAsks<{ comment_id: string }>(active);
 		// A read-but-not-archived mention stays in the default view; archived is hidden.
 		expect(activeRows.some((m) => m.comment_id === readCommentId)).toBe(true);
 		expect(activeRows.some((m) => m.comment_id === archivedCommentId)).toBe(false);
 
 		const archivedRes = await app.request(
-			`/api/projects/${projectSlug}/inbox/mentions?archived=true`,
+			`/api/projects/${projectSlug}/inbox/ask-groups?archived=true`,
 			{
 				headers: authHeader(token),
 			},
 		);
-		const archivedRows = (await archivedRes.json()).data as Array<{ comment_id: string }>;
+		const archivedRows = await shownAsks<{ comment_id: string }>(archivedRes);
 		expect(archivedRows.some((m) => m.comment_id === archivedCommentId)).toBe(true);
 		expect(archivedRows.some((m) => m.comment_id === readCommentId)).toBe(false);
 	});
@@ -365,14 +370,14 @@ describe('GET /teams/:teamId/inbox/mentions', () => {
 		);
 		const commentId = await mcpComment(agentToken, taskIdLocal, '@admin take a look.');
 
-		const res = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const res = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const rows = (await res.json()).data as Array<{
+		const rows = await shownAsks<{
 			comment_id: string;
 			author_icon_url: string | null;
 			author_avatar_spec: { seed: string } | null;
-		}>;
+		}>(res);
 		const row = rows.find((m) => m.comment_id === commentId);
 		// An agent has no uploaded image to sign a URL for - its sprite is generated
 		// from the spec the row carries.
@@ -397,12 +402,10 @@ describe('postAdminNotice', () => {
 			expect.arrayContaining([testAdminUserId, secondAdminUserId]),
 		);
 
-		const res = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const res = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const row = ((await res.json()).data as Array<Record<string, unknown>>).find(
-			(m) => m.comment_id === commentId,
-		);
+		const row = (await shownAsks(res)).find((m) => m.comment_id === commentId);
 		expect(row?.author_display_name).toBe('Hezo');
 		expect(row?.snippet).toBe('No agent will run on this task until you reply.');
 		// The row carries the notice's own fields, so the web reads it in the viewer's
@@ -427,12 +430,10 @@ describe('postAdminNotice', () => {
 		});
 		if (!commentId) throw new Error('expected the notice to be posted');
 
-		const res = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const res = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const row = ((await res.json()).data as Array<Record<string, unknown>>).find(
-			(m) => m.comment_id === commentId,
-		);
+		const row = (await shownAsks(res)).find((m) => m.comment_id === commentId);
 		expect(row?.notice).toEqual({
 			kind: 'budget_conversion',
 			tokens_per_cent: 12.5,
@@ -458,11 +459,9 @@ describe('postAdminNotice', () => {
 		const res = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 			headers: authHeader(token),
 		});
-		const { items } = (await res.json()).data as {
-			items: Array<{ kind: string; mention?: { notice: Record<string, unknown> | null } }>;
-		};
-		const row = items.find((r) => r.mention?.notice?.kind === 'task_token_ceiling');
-		expect(row?.mention?.notice).toEqual({
+		const { ask_groups } = (await res.json()).data as ProjectNeedsYou;
+		const row = ask_groups.find((g) => g.latest.notice?.kind === 'task_token_ceiling');
+		expect(row?.latest.notice).toEqual({
 			kind: 'task_token_ceiling',
 			tokens: 123_456_789,
 			ceiling: 100_000_000,
@@ -481,19 +480,17 @@ describe('postAdminNotice', () => {
 			[teamId, taskIdLocal, comment.rows[0].id, testAdminUserId],
 		);
 
-		const res = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const res = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const row = ((await res.json()).data as Array<Record<string, unknown>>).find(
-			(m) => m.comment_id === comment.rows[0].id,
-		);
-		expect(row?.snippet).toBe('@admin which way?');
+		const row = (await shownAsks(res)).find((m) => m.comment_id === comment.rows[0].id);
+		expect(row?.snippet).toBe('Which way?');
 		expect(row?.notice).toBeNull();
 	});
 });
 
 describe('GET /teams/:teamId/inbox/count', () => {
-	it('counts the caller-unread mentions plus pending approvals', async () => {
+	it('counts tasks with an unread ask plus pending approvals', async () => {
 		await db.query('DELETE FROM approvals WHERE team_id = $1', [teamId]);
 
 		const taskIdLocal = await insertTask(captainId, 'Count test');
@@ -523,7 +520,7 @@ describe('GET /teams/:teamId/inbox/count', () => {
 		});
 		expect(res.status).toBe(200);
 		const data = (await res.json()).data as { unread: number };
-		// One unread mention (the read one is excluded) plus one pending approval.
+		// One task (its second ask is read, so it adds nothing) plus one pending approval.
 		expect(data.unread).toBe(2);
 	});
 
@@ -746,11 +743,11 @@ describe('@admin fan-out reaches superusers', () => {
 
 		// The superuser reads it through the inbox of a project they are not a
 		// member of (superuser access to every team).
-		const inboxRes = await app.request(`/api/projects/${project2.slug}/inbox/mentions`, {
+		const inboxRes = await app.request(`/api/projects/${project2.slug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
 		expect(inboxRes.status).toBe(200);
-		const inbox = (await inboxRes.json()).data as Array<{ comment_id: string }>;
+		const inbox = await shownAsks<{ comment_id: string }>(inboxRes);
 		expect(inbox.some((m) => m.comment_id === commentId)).toBe(true);
 	});
 

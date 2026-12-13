@@ -425,7 +425,7 @@ export function useResolveAssetDeletion(projectId: string, taskId: string) {
 			});
 			queryClient.invalidateQueries({ queryKey: queryKeys.projects.assets(projectId) });
 			queryClient.invalidateQueries({ queryKey: queryKeys.projects.inboxCount(projectId) });
-			queryClient.invalidateQueries({ queryKey: queryKeys.projects.inboxMentions(projectId) });
+			queryClient.invalidateQueries({ queryKey: queryKeys.projects.askGroups(projectId) });
 		},
 	});
 }

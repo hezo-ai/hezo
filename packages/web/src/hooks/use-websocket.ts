@@ -72,10 +72,9 @@ const TABLE_TO_QUERY_KEY: Record<
 	],
 	admin_mentions: (cid) => [
 		queryKeys.projects.tasks(cid),
-		queryKeys.projects.inboxMentions(cid),
+		queryKeys.projects.askGroups(cid),
 		queryKeys.projects.inboxCount(cid),
 		queryKeys.projects.needsYou(cid),
-		queryKeys.inboxMentions.root(),
 	],
 	documents: (cid, row) => {
 		switch (row.type) {

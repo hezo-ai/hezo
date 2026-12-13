@@ -31,5 +31,6 @@ export * from './task-progress.js';
 export * from './task-sections.js';
 export * from './task-suggestions.js';
 export * from './task-thread.js';
+export * from './tasks/lint.js';
 export * from './token-buckets.js';
 export * from './types/index.js';

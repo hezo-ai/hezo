@@ -73,20 +73,24 @@ async function setup() {
 			ws = await seedWorkspace();
 			project = await seedProject(ws, { name: 'Sortable Inbox' });
 			ref.slug = project.slug;
-			const task = await seedTask(ws, project, { title: 'A admin-decision task' });
 			// Seeded out of date order so a pass-through of the insert order cannot
-			// be mistaken for a working sort.
-			await seedAdminMention(ws, task, '@admin middle question', MID);
-			await seedAdminMention(ws, task, '@admin newest question', NEW);
-			await seedAdminMention(ws, task, '@admin oldest question', OLD);
+			// be mistaken for a working sort. One task each, as a task is one card.
+			for (const [question, at] of [
+				['middle', MID],
+				['newest', NEW],
+				['oldest', OLD],
+			]) {
+				const task = await seedTask(ws, project, { title: `The ${question} decision` });
+				await seedAdminMention(ws, task, `@admin ${question} question`, at);
+			}
 		},
 	});
 	return { ...helpers, ref };
 }
 
-/** Each card carries a <time datetime> of its own created_at - the sort key. */
+/** A card with one ask carries a single <time datetime>, the ask's own - the sort key. */
 function cardOrder(container: HTMLElement): string[] {
-	return Array.from(container.querySelectorAll('[data-testid="mention-card"] time')).map(
+	return Array.from(container.querySelectorAll('[data-testid="ask-group-card"] time')).map(
 		(el) => el.getAttribute('datetime') ?? '',
 	);
 }

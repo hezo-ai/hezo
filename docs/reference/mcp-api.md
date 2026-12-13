@@ -360,7 +360,7 @@ Create a new task. Use parent_task_id for sub-tasks - prefer this over a top-lev
 | `blocked_by_task_ids` | `string[]` | No | Task identifiers (e.g. ["BE-2", "BE-3"]) or UUIDs that must reach a terminal status before this task is started. The assignee will not be woken on this task until every blocker is satisfied. |
 | `goal_id` | `string` | No | UUID of the project goal this task advances. Links the task to the goal for traceability; it does not gate or change how the task runs. (Captain) set this when filing work to move a goal forward. |
 
-**Returns:** The created task row (it may carry an advisory `warning` string, e.g. when the description backticks a Hezo reference such as an `assets/<path>` - flagged even before that asset exists). Returns `{ error }` on a validation failure.
+**Returns:** The created task row. For an agent it may carry an advisory `warning` string: a description that is missing or backticks a Hezo reference (an `assets/<path>` is flagged even before that asset exists), a title that is long, vague, or names a task or a file, an open task beside it with the same title, or a blocker the task sits under. The task is created either way. Returns `{ error }` on a validation failure.
 
 **Authorization:** An agent caller may only assign to itself or a direct subordinate; sub-task depth is capped at 3.
 
@@ -441,7 +441,7 @@ Update a task. Agents can use this to change status, update progress, set rules,
 | `runtime_type` | `string` | No | Override the AI runtime for this task (claude_code, codex, antigravity). Pass an empty string to clear. |
 | `parent_task_id` | `string` \| `null` | No | Move this task under a different parent - a task identifier (e.g. "BE-2") or UUID. Pass an empty string or null to promote it to a top-level task. Omit to leave the parent unchanged. The parent must be in the same project, cannot be the task itself or one of its own sub-tasks, and the whole sub-tree being moved must still fit within the depth cap of 3. An open task cannot be nested under a parent that is already done or cancelled. |
 
-**Returns:** The updated task row (may carry a `warning` string), `{ unchanged: true }` when no fields changed, `null` if not found, or `{ error }` on a validation failure.
+**Returns:** The updated task row (may carry the same advisory `warning` as `create_task`, over the fields this call changed), `{ unchanged: true }` when no fields changed, `null` if not found, or `{ error }` on a validation failure.
 
 **Authorization:** `done` is the final completed state; marking a task `done` wakes Coach to review it (except a team-coherence review) but the task stays `done`. `cancelled` is for abandoned work. Agents cannot set `done` while an @admin mention on the task is unanswered by a human; human admins are exempt. Only the admin can re-open a completed (`done`/`cancelled`) task. An agent run is scoped to its own task and may reassign only to itself or a direct subordinate. A run on the task blocks a reassignment only when it belongs to some other agent: an agent can always hand off a task it is running, and a task can always move to whichever agent is already running it. A `parent_task_id` change is rejected when the new parent is in a different project, is the task itself or one of its own sub-tasks, would push the moved sub-tree past the depth cap of 3, or is already done or cancelled while the task being moved is still open. Moving a task out of its former parent wakes that parent when it was the last open sub-task, exactly as closing it would.
 
@@ -459,7 +459,7 @@ Declare that one task blocks another. The downstream task will not start an auto
 | `task_id` | `string` | Yes | Task identifier or UUID that should be blocked |
 | `blocked_by_task_id` | `string` | Yes | Task identifier or UUID of the upstream blocker |
 
-**Returns:** The dependency row (`id`, `task_id`, `blocked_by_task_id`, `created_at`). Returns `{ error }` for a self-block, an existing dependency, a missing task, or a cycle.
+**Returns:** The dependency row (`id`, `task_id`, `blocked_by_task_id`, `created_at`), with an advisory `warning` when the task now waits on one it sits under, so neither could finish. Returns `{ error }` for a self-block, an existing dependency, a missing task, or a cycle.
 
 ### `remove_task_blocker`
 
@@ -665,7 +665,7 @@ Add a comment to a task. In content, reference teammates with @<agent-slug>. Ref
 | `attachment_ids` | `string[]` | No | Ids of up to 10 assets to attach, from uploads to /mcp/assets or write_project_asset in this project. Readers get each file as a signed download link. |
 | `parent_comment_id` | `string` | No | The comment you are replying to - its id (UUID) or its public_id. Setting this wakes that comment's author with source=reply and renders this comment as "replying to ..." in the UI. |
 
-**Returns:** An acknowledgement of the created comment (`id`, `public_id`, `task_id`, `parent_comment_id`, `author_member_id`, `created_at`, `content_length`, and the `attachment_ids` it carries) - never the text you sent - always with a `wake` receipt and optionally with an advisory `warning` string. `wake.woke` lists the teammate slugs the comment actually notified (an active `@slug`, `admin` for the admin inbox fan-out, or the reply target); `wake.named_not_woken` lists roster teammates the text names without notifying them - a passive `@@slug`, or a bare or bold name. Returns `{ error }`, with nothing posted, if `parent_comment_id` does not belong to the task, the text is over the length cap in the tool description, there are more attachment ids than the cap there allows, or an attachment id is malformed, archived or from another project. Setting `parent_comment_id` wakes the parent comment's author.
+**Returns:** An acknowledgement of the created comment (`id`, `public_id`, `task_id`, `parent_comment_id`, `author_member_id`, `created_at`, `content_length`, and the `attachment_ids` it carries) - never the text you sent - always with a `wake` receipt and optionally with an advisory `warning` string. `wake.woke` lists the teammate slugs the comment actually notified (an active `@slug`, `admin` for the admin inbox fan-out, or the reply target); `wake.named_not_woken` lists roster teammates the text names without notifying them - a passive `@@slug`, a bare or bold name, or an `@admin` that only reports on contacting the admin. Returns `{ error }`, with nothing posted, if `parent_comment_id` does not belong to the task, the text is over the length cap in the tool description, there are more attachment ids than the cap there allows, or an attachment id is malformed, archived or from another project. Setting `parent_comment_id` wakes the parent comment's author.
 
 ### `update_comment`
 

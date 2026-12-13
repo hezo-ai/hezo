@@ -448,6 +448,20 @@ body {
 	}
 }
 
+/* Keeps the bar on screen while a region overflows, where the platform would
+   hide it until the reader scrolls: for a short list whose cut-off edge is easy
+   to take for its end. The bar's transparent side is the gap to the content. */
+@utility scrollbar-visible {
+	&::-webkit-scrollbar {
+		width: 11px;
+	}
+	&::-webkit-scrollbar-thumb {
+		border-left: 6px solid transparent;
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--text-3) 60%, transparent) padding-box;
+	}
+}
+
 /* Breadcrumb rows (`BreadcrumbRow`) fade the edge that still has row behind it,
    so a trail that scrolled out of view says so. `data-overflow` is written by the
    component from its own scroll position, and is absent when the row fits. */

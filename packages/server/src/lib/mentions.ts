@@ -1,3 +1,5 @@
+import { ADMIN_MENTION_SLUG } from '@hezo/shared';
+
 const MENTION_RE = /(?<![\w@])@([a-z0-9][\w-]*)/gi;
 const FENCED_CODE_RE = /(?:^|\n)(?:```|~~~)[^\n]*\n[\s\S]*?(?:```|~~~)(?=\n|$)/g;
 const INLINE_CODE_RE = /`[^`]*`/g;
@@ -303,27 +305,116 @@ const MENTION_NOUN_RE_SRC = String.raw`(?:@-)?(?:mention|ping)s?`;
 // ping me") can't anchor it.
 const NARRATED_DETERMINER_RE_SRC = String.raw`\b(?:the|an?|that|this|these|those|your|my|our|their|his|her|its|one|each|every|any|no)\s+(?:\w+\s+){0,2}`;
 
+const NARRATED_BEFORE_RE = new RegExp(`${NARRATED_DETERMINER_RE_SRC}$`, 'i');
+const MENTION_NOUN_AFTER_RE = new RegExp(String.raw`^\s+${MENTION_NOUN_RE_SRC}\b`, 'i');
+const MENTION_NOUN_BEFORE_RE = new RegExp(
+	String.raw`\b${MENTION_NOUN_RE_SRC}\s+(?:of|from|by)\s+$`,
+	'i',
+);
+
+/** One active `@<slug>` token, as offsets into the text it was found in. */
+interface MentionSpan {
+	start: number;
+	end: number;
+}
+
 /**
- * Whether `text` uses `@<slug>` in narrated position — the mention token named
- * as a noun ("the @admin mention", "a mention of @admin") rather than used to
- * address anyone. Both orders are recognised: a determiner-anchored token before
- * the noun, and the noun before an `of`/`from`/`by` token. The passive `@@slug`
- * is excluded (it fires nothing, so there is nothing to warn about).
+ * Every active `@<slug>` in `text`. The passive `@@slug` never matches, and nor
+ * does a longer slug this one is a prefix of.
  */
+function activeMentionSpans(text: string, slug: string): MentionSpan[] {
+	const re = new RegExp(String.raw`(?<![\w@])@${escapeRegExp(slug)}(?![\w-])`, 'gi');
+	return Array.from(text.matchAll(re), (m) => ({ start: m.index, end: m.index + m[0].length }));
+}
+
+/**
+ * Whether the token at `span` is named as a noun ("the @admin mention", "a
+ * mention of @admin") rather than used to address anyone. Both orders count: a
+ * determiner-anchored token before the noun, and the noun before an
+ * `of`/`from`/`by` token.
+ */
+function isNarratedSpan(text: string, span: MentionSpan): boolean {
+	const before = text.slice(0, span.start);
+	const after = text.slice(span.end);
+	return (
+		(MENTION_NOUN_AFTER_RE.test(after) && NARRATED_BEFORE_RE.test(before)) ||
+		MENTION_NOUN_BEFORE_RE.test(before)
+	);
+}
+
+/** Whether any active `@<slug>` in `text` sits in narrated position. */
 function isNarratedMentionPosition(text: string, slug: string): boolean {
-	const s = escapeRegExp(slug);
-	// The determiner's trailing `\s+` already guarantees no `@` precedes the token,
-	// so `the @@admin mention` never matches.
-	const trailing = new RegExp(
-		String.raw`${NARRATED_DETERMINER_RE_SRC}@${s}(?![\w-])\s+${MENTION_NOUN_RE_SRC}\b`,
-		'i',
+	return activeMentionSpans(text, slug).some((span) => isNarratedSpan(text, span));
+}
+
+// A negated act of contacting someone, ending right where the mention starts:
+// "did not re-ping", "without asking", "no need to notify". Only contact verbs
+// count. A negated verb of any other kind leaves the mention an ask - "cannot
+// ship without @admin approval" is waiting on the admin, not declining to write.
+const NEGATED_CONTACT_BEFORE_RE =
+	/(?:\b(?:not|never|without|cannot|no\s+(?:longer|need\s+to)|avoid(?:s|ed|ing)?|skip(?:s|ped|ping)?)|n['’]t)\s+(?:\w+\s+){0,2}(?:re-?)?(?:ping|ask|mention|notif|tag|wak|bother|contact|disturb)\w*\s+(?:the\s+)?$/i;
+
+/** Text of the same length with code blanked, so offsets still address the original. */
+function blankCode(text: string): string {
+	const blank = (code: string) => code.replace(/[^\n]/g, ' ');
+	return text.replace(FENCED_CODE_RE, blank).replace(INLINE_CODE_RE, blank);
+}
+
+/** The offsets of the sentence of `text` that contains `index`. */
+function sentenceSpanAt(text: string, index: number): MentionSpan {
+	let start = 0;
+	for (const boundary of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'g'))) {
+		if (boundary.index >= index) return { start, end: boundary.index };
+		start = boundary.index + boundary[0].length;
+	}
+	return { start, end: text.length };
+}
+
+/** Where a piece of text asks the admin something. */
+export interface AdminAskSpan {
+	/** The `@admin` token. */
+	mention: MentionSpan;
+	/** The sentence that holds it. */
+	sentence: MentionSpan;
+}
+
+/**
+ * The first active `@admin` in `text` that addresses the admin, or null when
+ * every one only talks about contacting them. Two uses are reports rather than
+ * asks: the token named as a noun ("the @admin mention in TASK-7"), and the
+ * object of a negated contact verb ("did not re-ping @admin") in a sentence that
+ * asks for nothing else.
+ */
+export function findAdminAsk(text: string): AdminAskSpan | null {
+	const prose = blankCode(text);
+	for (const mention of activeMentionSpans(prose, ADMIN_MENTION_SLUG)) {
+		if (isNarratedSpan(prose, mention)) continue;
+		const sentence = sentenceSpanAt(prose, mention.start);
+		const negated = NEGATED_CONTACT_BEFORE_RE.test(prose.slice(sentence.start, mention.start));
+		if (negated && !readsAsAsk(prose.slice(sentence.start, sentence.end))) continue;
+		return { mention, sentence };
+	}
+	return null;
+}
+
+/**
+ * The slugs `content` actually notifies: every active mention, with `@admin`
+ * dropped when no use of it addresses the admin (see {@link findAdminAsk}).
+ */
+export function extractNotifiedSlugs(content: unknown): string[] {
+	const slugs = extractMentionSlugs(content);
+	if (!slugs.includes(ADMIN_MENTION_SLUG) || findAdminAsk(flattenTextFields(content))) {
+		return slugs;
+	}
+	return slugs.filter((slug) => slug !== ADMIN_MENTION_SLUG);
+}
+
+/** Whether `content` writes an active `@admin` that asks for nothing, so no one is notified. */
+export function hasSilentAdminMention(content: unknown): boolean {
+	return (
+		extractMentionSlugs(content).includes(ADMIN_MENTION_SLUG) &&
+		!extractNotifiedSlugs(content).includes(ADMIN_MENTION_SLUG)
 	);
-	// `\s+` before the token can't consume an `@`, so `mention of @@slug` never matches.
-	const leading = new RegExp(
-		String.raw`\b${MENTION_NOUN_RE_SRC}\s+(?:of|from|by)\s+@${s}(?![\w-])`,
-		'i',
-	);
-	return trailing.test(text) || leading.test(text);
 }
 
 /**
@@ -331,15 +422,12 @@ function isNarratedMentionPosition(text: string, slug: string): boolean {
  * mention that lives somewhere else* — "the report contained the @admin mention
  * in TASK-7#comment-9". The reference reads as a pointer to the other comment,
  * but the renderer and the wakeup fan-out see an ordinary active mention, so it
- * fires a real wake (and, for `@admin`, an inbox row) on **this** comment. The
- * fix is backticks, not the passive form: `@@admin` renders as the bare word
- * `admin` and loses the very token being quoted, whereas `` `@admin` `` keeps
- * the literal text and notifies no one.
+ * fires a real wake on **this** comment. The fix is backticks, not the passive
+ * form: `@@architect` loses the very token being quoted, whereas
+ * `` `@architect` `` keeps the literal text and notifies no one.
  *
- * The `@admin` case is self-defeating as well as noisy: a narrated `@admin`
- * lands a fresh unanswered admin ask, and an unanswered admin ask is exactly
- * what blocks the task from going `done` — so an agent explaining that it is
- * stuck behind an old `@admin` question deepens the block by writing about it.
+ * A narrated `@admin` is the one that fires nothing: an inbox row is an ask the
+ * task cannot close over, so the fan-out leaves it out (see {@link findAdminAsk}).
  */
 export function detectNarratedActiveMentions(content: unknown, knownSlugs: string[]): string[] {
 	const text = flattenTextFields(content);

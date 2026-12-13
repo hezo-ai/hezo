@@ -15,8 +15,9 @@ import { broadcastCommentFamilyChange, broadcastRowChange } from '../lib/broadca
 import { coachReviewNoteSql } from '../lib/coach-review';
 import {
 	detectUnlinkedTeammateReferences,
-	extractMentionSlugs,
+	extractNotifiedSlugs,
 	extractPassiveMentionSlugs,
+	hasSilentAdminMention,
 } from '../lib/mentions';
 import { withTransaction } from '../lib/sql';
 import { logger } from '../logger';
@@ -80,7 +81,8 @@ export interface CommentWakeReceipt {
 	woke: string[];
 	/**
 	 * Roster teammates the comment NAMES without waking them — a passive
-	 * `@@slug`, or a bare/bold name in an addressing position. Deliberately not
+	 * `@@slug`, a bare/bold name in an addressing position, or an `@admin` that
+	 * only reports on contacting the admin. Deliberately not
 	 * every prose occurrence of a slug: a factual receipt must not claim the
 	 * author "named" someone because a role word appeared in a sentence.
 	 */
@@ -155,7 +157,7 @@ export async function fireCommentWakeups(params: FireCommentWakeupsParams): Prom
 			? await resolveCoachNoteReply(db, taskId, parentCommentId)
 			: null;
 
-	for (const slug of extractMentionSlugs(content)) {
+	for (const slug of extractNotifiedSlugs(content)) {
 		if (slug === ADMIN_MENTION_SLUG) {
 			woke.push(ADMIN_MENTION_SLUG);
 			await fireAdminMention({
@@ -349,13 +351,16 @@ export function buildWakeReceipt(
 	for (const slug of detectUnlinkedTeammateReferences(content, roster)) {
 		if (!wokeSet.has(slug)) named.add(slug);
 	}
-	const namedList = Array.from(named);
+	// Judged before the silent `@admin` joins the list: a sentence that says the
+	// admin was not contacted hands nothing over.
+	const namesSomeone = named.size > 0;
+	if (hasSilentAdminMention(content)) named.add(ADMIN_MENTION_SLUG);
 	return {
 		woke: Array.from(wokeSet),
-		named_not_woken: namedList,
+		named_not_woken: Array.from(named),
 		strands_handoff:
 			wokeSet.size === 0 &&
-			namedList.length > 0 &&
+			namesSomeone &&
 			taskStatus != null &&
 			!(TERMINAL_TASK_STATUSES as readonly string[]).includes(taskStatus),
 	};
@@ -491,7 +496,7 @@ export async function detectNoWakeExits(
 		// A wake the run wired structurally is credited separately, below, because
 		// it lands on the recipient's task rather than this one.
 		const wokeSomeone = comments.some(
-			(c) => extractMentionSlugs(c.content).length > 0 || c.parent_comment_id !== null,
+			(c) => extractNotifiedSlugs(c.content).length > 0 || c.parent_comment_id !== null,
 		);
 		if (wokeSomeone) continue;
 		const outward: unknown[] = comments.map((c) => c.content);

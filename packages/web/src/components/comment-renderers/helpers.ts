@@ -2,6 +2,7 @@ import { ContainerExitReason, HeartbeatRunStatus, isContainerExitReason } from '
 import {
 	AlertTriangle,
 	ArrowRightLeft,
+	CornerDownRight,
 	Dot,
 	FileText,
 	Link2,
@@ -112,6 +113,9 @@ function systemEventIcon(kind: string | undefined): LucideIcon {
 			return UserRoundCog;
 		case 'task_link':
 			return Link2;
+		case 'superseded_by':
+		case 'supersedes':
+			return CornerDownRight;
 		case 'run_failed':
 			return AlertTriangle;
 		default:

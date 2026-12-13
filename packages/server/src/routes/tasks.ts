@@ -36,16 +36,15 @@ import {
 } from '../lib/task-relationships';
 import {
 	adminActionPendingSql,
-	adminUnreadMentionExistsSql,
 	buildSearchRelevanceOrderSql,
 	buildTaskListOrderBy,
 	parseTaskListSort,
 	taskActiveRunExistsSql,
+	unreadAskCountSql,
 } from '../lib/task-sort';
 import type { Env } from '../lib/types';
 import { logger } from '../logger';
-import { cancelCoachWorkForTask, terminateRunsForTask } from '../services/run-termination';
-import { triggerStatusAutomations, wakeTaskIfChildrenClosed } from '../services/task-automation';
+import { wakeTaskIfChildrenClosed } from '../services/task-automation';
 import {
 	emitTaskUpdateEvents,
 	recordAssigneeChange,
@@ -53,11 +52,14 @@ import {
 	recordParentChange,
 	recordTaskLinks,
 	recordTitleChange,
+	supersededLinkSets,
 	type TaskUpdateMutationRow,
 	type TaskUpdateSnapshot,
 	taskUpdateMutationSql,
 	taskUpdateValueChanged,
 } from '../services/task-events';
+import { isClosedStatus, runTaskStatusEffects } from '../services/task-status-effects';
+import { SupersedeError, supersedeTask } from '../services/task-supersede';
 import {
 	type CreateTaskCaller,
 	CreateTaskError,
@@ -110,9 +112,9 @@ tasksRoutes.get('/projects/:projectId/tasks', async (c) => {
 	const db = c.get('db');
 	const { page, perPage, offset } = parsePagination(c);
 
-	// Only admin users have an inbox, so the per-task unread-mention notice is
+	// Only admin users have an inbox, so the per-task count of unread asks is
 	// scoped to the authenticated admin user; other callers (agents, API keys)
-	// get `false` because `bm.user_id = NULL` never matches.
+	// get zero because `bm.user_id = NULL` never matches.
 	const auth = c.get('auth');
 	const adminUserId = auth.type === AuthType.Admin ? auth.userId : null;
 
@@ -230,11 +232,12 @@ tasksRoutes.get('/projects/:projectId/tasks', async (c) => {
             i.number, i.identifier, i.title, i.description, i.status, i.priority,
             i.labels, i.created_at, i.updated_at,
             p.name AS project_name,
+            pt.identifier AS parent_identifier,
             ${agentDisplayNameSql('ma', 'm')} AS assignee_name,
             ma.slug AS assignee_slug,
             m.member_type AS assignee_type,
             ${taskActiveRunExistsSql('i')} AS has_active_run,
-            ${adminUnreadMentionExistsSql('i', adminUserIdx)} AS has_unread_admin_mention,
+            ${unreadAskCountSql('i', adminUserIdx)} AS unread_ask_count,
             ${adminActionPending} AS admin_action_pending,
             lr.status AS last_run_status,
             CASE WHEN qw.last_skipped_reason IS NOT NULL THEN json_build_object(
@@ -246,6 +249,7 @@ tasksRoutes.get('/projects/:projectId/tasks', async (c) => {
             ) ELSE NULL END AS queued_wakeup
      FROM tasks i
      JOIN projects p ON p.id = i.project_id
+     LEFT JOIN tasks pt ON pt.id = i.parent_task_id
      LEFT JOIN members m ON m.id = i.assignee_id
      LEFT JOIN member_agents ma ON ma.id = i.assignee_id
      LEFT JOIN LATERAL (
@@ -369,7 +373,16 @@ tasksRoutes.get('/projects/:projectId/tasks/:taskId', async (c) => {
               'blocker_identifier', qw.blocker_identifier,
               'blocker_project_slug', qw.blocker_project_slug
             ) ELSE NULL END AS queued_wakeup,
-            COALESCE(tvs.sections_open, '{}'::jsonb) AS sections_open
+            COALESCE(tvs.sections_open, '{}'::jsonb) AS sections_open,
+            (SELECT sb.identifier FROM tasks sb WHERE sb.id = i.superseded_by_task_id)
+              AS superseded_by_identifier,
+            ARRAY(
+              SELECT s.identifier FROM tasks s
+               WHERE s.superseded_by_task_id = i.id ORDER BY s.number
+            ) AS supersedes,
+            (SELECT count(*)::int FROM task_dependencies d JOIN tasks w ON w.id = d.task_id
+              WHERE d.blocked_by_task_id = i.id AND w.status <> ALL($3::task_status[]))
+              AS waiting_task_count
      FROM tasks i
      JOIN projects p ON p.id = i.project_id
      JOIN teams co ON co.id = i.team_id
@@ -430,7 +443,7 @@ tasksRoutes.get('/projects/:projectId/tasks/:taskId', async (c) => {
        WHERE ue.task_id = i.id
      ) ua ON true
      WHERE i.id = $1 AND i.team_id = $2`,
-		[taskId, teamId],
+		[taskId, teamId, TERMINAL_TASK_STATUSES],
 	);
 
 	if (result.rows.length === 0) {
@@ -681,6 +694,7 @@ tasksRoutes.patch('/projects/:projectId/tasks/:taskId', async (c) => {
 			sets.push(`status = $${idx}::task_status`);
 			params.push(body.status);
 			idx++;
+			sets.push(...supersededLinkSets(body.status));
 		}
 		if (
 			body.priority !== undefined &&
@@ -773,9 +787,7 @@ tasksRoutes.patch('/projects/:projectId/tasks/:taskId', async (c) => {
 		);
 	}
 
-	const wasTerminal = (TERMINAL_TASK_STATUSES as readonly string[]).includes(mutationBefore.status);
-	const nowTerminal = (TERMINAL_TASK_STATUSES as readonly string[]).includes(updatedRow.status);
-	if (mutationBefore.status !== updatedRow.status && wasTerminal && !nowTerminal) {
+	if (isClosedStatus(mutationBefore.status) && !isClosedStatus(updatedRow.status)) {
 		await wakeAgentIfAssigned(
 			db,
 			mutationBefore.assignee_id,
@@ -893,59 +905,21 @@ tasksRoutes.patch('/projects/:projectId/tasks/:taskId', async (c) => {
 	}
 
 	if (mutationBefore.status !== updatedRow.status) {
-		try {
-			await triggerStatusAutomations(
+		await runTaskStatusEffects(
+			{
 				db,
+				wsManager: c.get('wsManager'),
+				jobManager: c.get('jobManager'),
+				dataDir: c.get('dataDir'),
+			},
+			{
 				teamId,
 				taskId,
-				mutationBefore.status,
-				updatedRow.status,
-				actorMemberId,
-				actorApiKeyId,
-				c.get('wsManager'),
-				c.get('dataDir'),
-				callerRunId,
-			);
-		} catch (e) {
-			log.error('Failed to trigger status automations:', e);
-		}
-
-		if (updatedRow.status === TaskStatus.Cancelled) {
-			const terminateReason = `Task ${updatedRow.status}`;
-			trackBackground(
-				terminateRunsForTask(
-					{
-						db,
-						wsManager: c.get('wsManager'),
-						jobManager: c.get('jobManager'),
-					},
-					taskId,
-					terminateReason,
-					actorMemberId,
-				).catch((e) => log.error('Failed to terminate runs on task cancel:', e)),
-			);
-		}
-
-		// Re-opening a terminal task (terminal → active) makes any pending Coach
-		// review moot — retire its queued wakeup(s) and terminate any Coach run.
-		if (wasTerminal && !nowTerminal) {
-			trackBackground(
-				cancelCoachWorkForTask(
-					{
-						db,
-						wsManager: c.get('wsManager'),
-						jobManager: c.get('jobManager'),
-					},
-					teamId,
-					taskId,
-					actorMemberId,
-				).catch((e) => log.error('Failed to cancel Coach work on task re-open:', e)),
-			);
-		}
-
-		// Worktree cleanup on a terminal transition now lives in
-		// `triggerStatusAutomations` (above), so both this REST path and the MCP
-		// `update_task` path prune closed tasks' worktrees consistently.
+				from: mutationBefore.status,
+				to: updatedRow.status,
+				actor: { memberId: actorMemberId, apiKeyId: actorApiKeyId },
+			},
+		);
 	}
 
 	try {
@@ -962,6 +936,55 @@ tasksRoutes.patch('/projects/:projectId/tasks/:taskId', async (c) => {
 
 	broadcastChange(c, wsRoom.team(teamId), 'tasks', 'UPDATE', updatedRow);
 	return ok(c, updatedRow);
+});
+
+/** Close a task in favour of another open one that carries its work on. */
+tasksRoutes.post('/projects/:projectId/tasks/:taskId/supersede', async (c) => {
+	const auth = c.get('auth');
+	if (auth.type !== AuthType.Admin) {
+		return err(c, 'FORBIDDEN', 'Only the admin can supersede a task', 403);
+	}
+	const teamId = c.get('teamId') as string;
+	const db = c.get('db');
+	const taskId = await resolveTaskId(db, teamId, c.req.param('taskId'));
+	if (!taskId) return err(c, 'NOT_FOUND', 'Task not found', 404);
+
+	const body = await c.req.json<{ superseded_by?: unknown }>();
+	if (typeof body.superseded_by !== 'string' || !body.superseded_by) {
+		return err(c, 'INVALID_REQUEST', 'superseded_by is required', 400);
+	}
+	const replacementId = await resolveTaskId(db, teamId, body.superseded_by);
+	if (!replacementId) {
+		return err(c, 'NOT_FOUND', 'The replacement is not a task in this project', 404);
+	}
+
+	try {
+		const task = await supersedeTask(
+			{
+				db,
+				wsManager: c.get('wsManager'),
+				jobManager: c.get('jobManager'),
+				dataDir: c.get('dataDir'),
+				events: c.get('events'),
+			},
+			{
+				teamId,
+				taskId,
+				replacementId,
+				actor: {
+					type: actorTypeFromAuth(auth),
+					memberId: await resolveActorMemberId(c, teamId),
+					apiKeyId: apiKeyIdFromAuth(auth),
+				},
+			},
+		);
+		return ok(c, task);
+	} catch (e) {
+		if (e instanceof SupersedeError) {
+			return err(c, e.code, e.message, e.code === 'NOT_FOUND' ? 404 : 400);
+		}
+		throw e;
+	}
 });
 
 tasksRoutes.post('/projects/:projectId/tasks/:taskId/sub-tasks', async (c) => {

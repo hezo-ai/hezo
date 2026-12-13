@@ -1,4 +1,4 @@
-import { type AuditActorType, CommentContentType, wsRoom } from '@hezo/shared';
+import { type AuditActorType, CommentContentType, TaskStatus, wsRoom } from '@hezo/shared';
 import type { Db } from '../db/database';
 import type { DomainEventBus } from '../events/bus';
 import { broadcastRowChange } from '../lib/broadcast';
@@ -28,6 +28,14 @@ export interface TaskUpdateMutationRow {
 
 const TASK_UPDATE_SNAPSHOT_COLUMNS =
 	'title, description, status, priority, assignee_id, progress_summary, rules, branch_name, runtime_type, parent_task_id';
+
+/**
+ * What a status write does to the link to a replacement: only a cancelled task
+ * can be superseded, so any other status drops it.
+ */
+export function supersededLinkSets(status: string): string[] {
+	return status === TaskStatus.Cancelled ? [] : ['superseded_by_task_id = NULL'];
+}
 
 /** Capture the persisted pre-update row under lock and return both versions atomically. */
 export function taskUpdateMutationSql(sets: readonly string[], taskIdParam: number): string {

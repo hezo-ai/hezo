@@ -160,7 +160,7 @@ describe('GET /tasks — list filters, sort, pagination, annotations', () => {
 		expect(body.data[0].title).toBe('Paginated one');
 	});
 
-	it('flags has_active_run and has_unread_admin_mention for the admin caller', async () => {
+	it('flags has_active_run and unread_ask_count for the admin caller', async () => {
 		const task = await createTask('Annotated task');
 		const runId = await createAgentRun(db, agentId, teamId, task.id);
 
@@ -182,7 +182,7 @@ describe('GET /tasks — list filters, sort, pagination, annotations', () => {
 		expect(res.status).toBe(200);
 		const row = (await res.json()).data.find((t: { id: string }) => t.id === task.id);
 		expect(row.has_active_run).toBe(true);
-		expect(row.has_unread_admin_mention).toBe(true);
+		expect(row.unread_ask_count).toBe(1);
 
 		await finalizeAgentRun(db, runId);
 		// Answer the mention so later done-gates on other tasks stay unaffected.

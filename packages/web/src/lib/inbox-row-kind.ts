@@ -1,63 +1,54 @@
-import { ApprovalType, CommentContentType } from '@hezo/shared';
+import { type AdminMentionItem, ApprovalType, CommentContentType } from '@hezo/shared';
 import type { SystemContent } from '../components/comment-content';
 import type { BadgeColor } from '../components/ui/badge';
 import type { MessageKey } from './i18n';
 import { type NoticeTextLocale, systemNoticeText } from './system-notice-text';
 
 /**
- * How one admin-inbox row presents, keyed by the comment it is anchored to.
- * Three surfaces render these rows - the inbox itself, the project dashboard's
- * action items and the home "Needs you" list - and they must agree on what an
- * item is called and what its control does, so the descriptor lives here rather
- * than as a branch in each.
+ * The sentence that says who wants something from the admin and where, keyed by
+ * the kind of comment that asked. A kind with no row of its own reads as a
+ * question.
  */
-export interface InboxRowKind {
-	/** Badge text: the kind of ask. */
-	tag: string;
-	tagColor: 'info' | 'warning';
-	/** Label on the row's action control. */
-	actionLabel: string;
-}
-
-/** An `@admin` mention, and the fallback for any comment kind fanned out later. */
-const MENTION: InboxRowKind = { tag: 'mention', tagColor: 'info', actionLabel: 'Reply' };
-
-const BY_CONTENT_TYPE: Partial<Record<CommentContentType, InboxRowKind>> = {
-	[CommentContentType.CredentialRequest]: {
-		tag: 'credential',
-		tagColor: 'warning',
-		actionLabel: 'Provide',
-	},
+const ASK_SENTENCE: Partial<Record<CommentContentType, MessageKey>> = {
+	[CommentContentType.CredentialRequest]: 'ask.needsAccess',
 };
 
-export function inboxRowKind(contentType: string | null | undefined): InboxRowKind {
-	return BY_CONTENT_TYPE[contentType as CommentContentType] ?? MENTION;
+export function askSentenceKey(contentType: CommentContentType): MessageKey {
+	return ASK_SENTENCE[contentType] ?? 'ask.asked';
 }
 
 /**
- * The row's own subject line, for a kind whose comment body is not the point.
- * Null means "this row reads as its author plus its snippet", which is how a
- * mention reads on every surface.
+ * What an ask wants, as one line in the viewer's language. A notice Hezo raised
+ * reads through the thread's own catalog sentence, and a credential request
+ * names the credential; any other ask is the comment's own words, as the server
+ * trimmed them.
  */
-export function inboxRowLead(item: {
-	content_type?: string | null;
-	credential_name?: string | null;
-}): string | null {
-	if (item.content_type !== CommentContentType.CredentialRequest) return null;
-	return `provide ${item.credential_name ?? 'a credential'}`;
-}
-
-/**
- * The row's line of prose in the viewer's language. A notice Hezo raised reads
- * through the thread's own catalog sentence; any other row is the comment's own
- * words, as the server trimmed them.
- */
-export function inboxRowSnippet(
-	item: { snippet: string; notice: Record<string, unknown> | null },
-	locale: NoticeTextLocale,
+export function askLine(
+	ask: Pick<AdminMentionItem, 'snippet' | 'notice' | 'credential_name'>,
+	i18n: NoticeTextLocale,
 ): string {
-	const notice = item.notice ? systemNoticeText(item.notice as SystemContent, locale) : null;
-	return notice ?? item.snippet;
+	const notice = ask.notice ? systemNoticeText(ask.notice as SystemContent, i18n) : null;
+	if (notice) return notice;
+	if (!ask.credential_name) return ask.snippet;
+	return `${i18n.t('ask.provide', { name: ask.credential_name })} ${ask.snippet}`.trim();
+}
+
+const APPROVAL_SENTENCE: Partial<Record<string, MessageKey>> = {
+	[ApprovalType.DesignatedRepoRequest]: 'needsYou.approval.repoAccess',
+	[ApprovalType.PlanReview]: 'needsYou.approval.planReview',
+	[ApprovalType.Hire]: 'needsYou.approval.hire',
+	[ApprovalType.DeployProduction]: 'needsYou.approval.deploy',
+	[ApprovalType.SkillProposal]: 'needsYou.approval.skill',
+	[ApprovalType.Strategy]: 'needsYou.approval.strategy',
+	[ApprovalType.ProjectCreation]: 'needsYou.approval.project',
+};
+
+/** A short phrase for an approval that waits on the admin. */
+export function approvalSentenceKey(
+	approval: Parameters<typeof isAgentErrorApproval>[0],
+): MessageKey {
+	if (isAgentErrorApproval(approval)) return AGENT_ERROR_ROW.text;
+	return APPROVAL_SENTENCE[approval.type] ?? 'needsYou.approval.other';
 }
 
 /**

@@ -10,7 +10,7 @@ import { Avatar, getInitials } from '../ui/avatar';
 import { RelativeTime } from '../ui/relative-time';
 
 /**
- * Who is working right now, as one strip between the progress summary and the two columns.
+ * Who is working right now, as one strip under the work in flight.
  *
  * A strip rather than a card, and one that keeps its height when nothing is running: agents work
  * in bursts, so an empty state is what an operator sees most of the day. A card that collapsed

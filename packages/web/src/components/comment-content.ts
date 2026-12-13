@@ -60,6 +60,24 @@ export interface SystemParentChangeContent {
 	text?: string;
 }
 
+/** The task was closed in favour of another. `moved` and `released` name what waited on it. */
+export interface SystemSupersededByContent {
+	kind: 'superseded_by';
+	task_identifier: string;
+	project_slug: string;
+	moved: string[];
+	released: string[];
+	text?: string;
+}
+
+/** The task took another one's work over. */
+export interface SystemSupersedesContent {
+	kind: 'supersedes';
+	task_identifier: string;
+	project_slug: string;
+	text?: string;
+}
+
 /**
  * A description edit. The bodies are deliberately absent: the skeleton feed and
  * the MCP `list_comments` tool both return a system comment's `content` whole,
@@ -215,6 +233,8 @@ export type SystemContent =
 	| SystemStatusChangeContent
 	| SystemTaskLinkContent
 	| SystemParentChangeContent
+	| SystemSupersededByContent
+	| SystemSupersedesContent
 	| SystemDescriptionChangeContent
 	| SystemRunFailedContent
 	| SystemRunAbandonedContent

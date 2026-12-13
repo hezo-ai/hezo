@@ -131,6 +131,9 @@ describe('message catalogs', () => {
 		// (GitHub-Repository, repository GitHub, GitHub-repository); the others
 		// differ (Repositorio, Dépôt, Repozytorium, リポジトリ, ...).
 		'repoPicker.repository': ['de', 'it', 'nl', 'sv'],
+		// A name, a colon and the name's own words. French spaces the colon and
+		// Chinese writes it full width; everywhere else it is the English shape.
+		'needsYou.askLine': ['de', 'es', 'it', 'ja', 'ko', 'nl', 'pl', 'pt-BR', 'sv'],
 		'nav.documents': ['fr'],
 		'nav.home': ['it'],
 		'theme.system': ['de', 'sv'],
