@@ -867,7 +867,7 @@ describe("a person's reply to a Coach review note goes to the team", () => {
 		expect(wakeups).toHaveLength(2);
 	});
 
-	it('wakes the assignee once when the reply also @-mentions it', async () => {
+	it('wakes the assignee once, with the note, when the reply also @-mentions it', async () => {
 		const taskId = await insertTask(architectId, 'Coach note, assignee mention');
 		const noteId = await insertCommentBy(taskId, coachId, 'Review stalled.');
 
@@ -876,7 +876,21 @@ describe("a person's reply to a Coach review note goes to the team", () => {
 		const wakeups = await wakeupsForComment(replyId);
 		expect(wakeups).toHaveLength(1);
 		expect(wakeups[0].member_id).toBe(architectId);
-		expect(wakeups[0].source).toBe(WakeupSource.Mention);
+		// The one wake is the one whose handoff quotes the note being answered.
+		expect(wakeups[0].source).toBe(WakeupSource.Comment);
+		expect((wakeups[0].payload as Record<string, unknown>)[COACH_NOTE_ID_PAYLOAD_KEY]).toBe(noteId);
+	});
+
+	it("folds a mention of the Captain into the note's wake on an unassigned task", async () => {
+		const taskId = await insertTask(null, 'Coach note, captain mention');
+		const noteId = await insertCommentBy(taskId, coachId, 'Nobody owns this.');
+
+		const replyId = await adminReply(taskId, '@captain please file the split.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => [w.member_id, w.source])).toEqual([
+			[captainId, WakeupSource.Comment],
+		]);
 	});
 
 	it('still wakes the assignee when the team turned reply wakes off', async () => {
