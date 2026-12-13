@@ -1,6 +1,6 @@
 // Coverage for routes/home/index.tsx beyond the active-card dashboard the
 // existing home-dashboard spec covers: the "Needs you" section (pending approvals
-// of several types + unread admin mentions, the per-type action labels and text,
+// of several types + tasks with unread asks, the per-type text, whole-row links,
 // the "Show N more" overflow link), the needs-you → Active-card badge, and the
 // paused OtherProjectRow state. Approvals + admin mentions are seeded directly in
 // the DB (the same way approval-card / inbox-global specs do) and read back
@@ -60,7 +60,7 @@ async function seedAdminMention(
 	);
 }
 
-test('the Needs-you section lists a pending approval with its type-specific text and action label', async () => {
+test('the Needs-you section lists a pending approval with its type-specific text, linking to the inbox', async () => {
 	const ref = { agentTitle: '' };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -76,19 +76,19 @@ test('the Needs-you section lists a pending approval with its type-specific text
 	await router.navigate({ to: '/home' });
 
 	const section = await findByTestId('home-needs-you', undefined, { timeout: 20_000 });
-	// PlanReview → "<who> drafted a plan to review" + an "Open plan" action.
 	expect(section.textContent).toContain('drafted a plan to review');
 	const row = await findByTestId('home-needs-you-row');
-	expect(within(row).getByRole('link').textContent).toBe('Open plan');
+	expect(row.tagName).toBe('A');
+	expect(row.getAttribute('href')).toMatch(/^\/projects\/[^/]+\/inbox$/);
 });
 
-test('a designated-repo-request approval surfaces the GitHub-access text and "Set up" action', async () => {
+test('a designated-repo-request approval surfaces the GitHub-access text', async () => {
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
 		seed: async () => {
 			const ws = await seedWorkspace();
 			const project = await seedProject(ws, { name: 'Repo Approval Home' });
-			// No requested_by_member_id → the "An agent" fallback in approvalText.
+			// No requested_by_member_id → the "An agent" fallback.
 			await seedApproval(ws, project, ApprovalType.DesignatedRepoRequest);
 		},
 	});
@@ -98,11 +98,9 @@ test('a designated-repo-request approval surfaces the GitHub-access text and "Se
 	const section = await findByTestId('home-needs-you', undefined, { timeout: 20_000 });
 	expect(section.textContent).toContain('An agent');
 	expect(section.textContent).toContain('needs GitHub access to set up the repo');
-	const row = await findByTestId('home-needs-you-row');
-	expect(within(row).getByRole('link').textContent).toBe('Set up');
 });
 
-test('an unread admin mention renders as a mention row linking to the comment with a Reply action', async () => {
+test('a task with an unread ask renders as a row linking to the comment that asks', async () => {
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
 		seed: async () => {
@@ -116,71 +114,11 @@ test('an unread admin mention renders as a mention row linking to the comment wi
 	await router.navigate({ to: '/home' });
 
 	const section = await findByTestId('home-needs-you', undefined, { timeout: 20_000 });
-	expect(section.textContent).toContain('please confirm the rollout window');
+	expect(section.textContent).toContain('Confirm the rollout window');
 	const row = await findByTestId('home-needs-you-row');
-	const link = within(row).getByRole('link');
-	expect(link.textContent).toBe('Reply');
-	expect(link.getAttribute('href')).toContain('#comment-');
-});
-
-test('a mention row shows the authoring agent’s generated avatar before their name', async () => {
-	const { findByTestId, router } = await renderApp({
-		initialPath: '/',
-		seed: async () => {
-			const ws = await seedWorkspace();
-			const project = await seedProject(ws, { name: 'Mention Avatar Home' });
-			const task = await seedTask(ws, project, { title: 'Avatar Task' });
-			await seedAdminMention(ws, task, '@admin please confirm the rollout window.');
-		},
-	});
-
-	await router.navigate({ to: '/home' });
-
-	const row = await findByTestId('home-needs-you-row', undefined, { timeout: 20_000 });
-	const img = row.querySelector<HTMLImageElement>('img');
-	expect(img).not.toBeNull();
-	// An agent has no uploaded image; its sprite is drawn from the spec the row
-	// carries, inlined as an SVG data URI.
-	expect(img?.getAttribute('src') ?? '').toContain('data:image/svg+xml');
-});
-
-test('an action row shows the requesting agent’s generated avatar', async () => {
-	const { findByTestId, router } = await renderApp({
-		initialPath: '/',
-		seed: async () => {
-			const ws = await seedWorkspace();
-			const project = await seedProject(ws, { name: 'Action Avatar Home' });
-			const captain = ws.agents.find((a) => a.slug === 'captain') ?? ws.agents[0];
-			await seedApproval(ws, project, ApprovalType.PlanReview, captain.id);
-		},
-	});
-
-	await router.navigate({ to: '/home' });
-
-	const row = await findByTestId('home-needs-you-row', undefined, { timeout: 20_000 });
-	const img = row.querySelector<HTMLImageElement>('img');
-	expect(img).not.toBeNull();
-	expect(img?.getAttribute('src') ?? '').toContain('data:image/svg+xml');
-});
-
-test('an action row with no known requester renders no avatar and keeps its text', async () => {
-	const { findByTestId, router } = await renderApp({
-		initialPath: '/',
-		seed: async () => {
-			const ws = await seedWorkspace();
-			const project = await seedProject(ws, { name: 'Anonymous Action Home' });
-			// No requested_by_member_id → the "An agent" fallback, which must not be
-			// turned into initials; the row gets the alignment spacer instead.
-			await seedApproval(ws, project, ApprovalType.DesignatedRepoRequest);
-		},
-	});
-
-	await router.navigate({ to: '/home' });
-
-	const row = await findByTestId('home-needs-you-row', undefined, { timeout: 20_000 });
-	expect(row.querySelector('img')).toBeNull();
-	expect(row.textContent).toContain('An agent');
-	expect(row.textContent).toContain('needs GitHub access to set up the repo');
+	expect(row.textContent).toContain('1 ask');
+	expect(row.textContent).toContain('Decision Task');
+	expect(row.getAttribute('href')).toContain('#comment-');
 });
 
 test('more than five needs-you items collapse behind a "Show N more" link to the inbox', async () => {

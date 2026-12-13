@@ -18,6 +18,7 @@ import type { CommentSkeleton } from '../../hooks/use-comments';
 import type { ExecutionLockState } from '../../hooks/use-execution-locks';
 import { usePanelPlacement } from '../../hooks/use-panel-placement';
 import { useQueuedWakeups } from '../../hooks/use-queued-wakeups';
+import type { TaskAsk } from '../../hooks/use-task-ask-markers';
 import { type Task, useTaskAncestors, type useUpdateTask } from '../../hooks/use-tasks';
 import { useI18n } from '../../lib/i18n';
 import { TASK_RUN_STATUS_META } from '../../lib/status-meta';
@@ -33,6 +34,8 @@ import { RelativeTime } from '../ui/relative-time';
 import { SegmentedControl } from '../ui/segmented-control';
 import { AgentQueueSection } from './agent-queue-section';
 import { ChangeParentDialog } from './change-parent-dialog';
+import { SupersedeDialog } from './supersede-dialog';
+import { TaskAsksSection } from './task-asks-section';
 
 const EFFORT_LEVELS: { value: AgentEffort; label: string }[] = [
 	{ value: AgentEffort.Minimal, label: 'Minimal' },
@@ -61,6 +64,8 @@ interface TaskSidebarProps {
 	view: TaskView;
 	setView: (v: TaskView) => void;
 	defaultView: TaskView;
+	unseenAsks: TaskAsk[];
+	onAskJump: () => void;
 }
 
 export function TaskSidebar({
@@ -77,6 +82,8 @@ export function TaskSidebar({
 	view,
 	setView,
 	defaultView,
+	unseenAsks,
+	onAskJump,
 }: TaskSidebarProps) {
 	const { t } = useI18n();
 	const viewOptions = useTaskViewOptions();
@@ -84,6 +91,7 @@ export function TaskSidebar({
 	const [closeOpen, setCloseOpen] = useState(false);
 	const [reopenOpen, setReopenOpen] = useState(false);
 	const [changeParentOpen, setChangeParentOpen] = useState(false);
+	const [supersedeOpen, setSupersedeOpen] = useState(false);
 	const assigneeRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
@@ -169,6 +177,8 @@ export function TaskSidebar({
 				// without it the sidebar slides flush against the app header on scroll.
 				className="flex flex-col gap-4 text-xs lg:sticky lg:top-[calc(var(--container-banner-h,0px)_+_1.5rem)] lg:self-start"
 			>
+				<TaskAsksSection asks={unseenAsks} onJump={onAskJump} />
+
 				<AgentQueueSection
 					projectId={projectId}
 					taskId={task.id}
@@ -419,15 +429,26 @@ export function TaskSidebar({
 						</Button>
 					)}
 					{!(TERMINAL_TASK_STATUSES as readonly string[]).includes(task.status) && (
-						<Button
-							variant="danger-text"
-							size="sm"
-							className="w-full"
-							onClick={() => setCloseOpen(true)}
-							data-testid="task-close-button"
-						>
-							Cancel task
-						</Button>
+						<>
+							<Button
+								variant="secondary"
+								size="sm"
+								className="w-full"
+								onClick={() => setSupersedeOpen(true)}
+								data-testid="task-supersede-button"
+							>
+								{t('tasks.supersede.action')}
+							</Button>
+							<Button
+								variant="danger-text"
+								size="sm"
+								className="w-full"
+								onClick={() => setCloseOpen(true)}
+								data-testid="task-close-button"
+							>
+								Cancel task
+							</Button>
+						</>
 					)}
 				</div>
 			</div>
@@ -461,6 +482,14 @@ export function TaskSidebar({
 					await updateTask.mutateAsync({ status: TaskStatus.Backlog });
 					scrollToBottom();
 				}}
+			/>
+
+			<SupersedeDialog
+				open={supersedeOpen}
+				onOpenChange={setSupersedeOpen}
+				projectId={projectId}
+				task={task}
+				onSuperseded={scrollToBottom}
 			/>
 
 			<ChangeParentDialog

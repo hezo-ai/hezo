@@ -25,6 +25,8 @@ import type {
 	SystemRunFailedContent,
 	SystemRunSizeStopContent,
 	SystemStatusChangeContent,
+	SystemSupersededByContent,
+	SystemSupersedesContent,
 	SystemTaskLinkContent,
 	SystemTaskTokenCeilingContent,
 } from '../comment-content';
@@ -73,6 +75,9 @@ function isRepoDesignated(c: SystemContent): c is SystemRepoDesignatedContent {
 }
 function isParentChange(c: SystemContent): c is SystemParentChangeContent {
 	return c.kind === 'parent_change';
+}
+function isSupersede(c: SystemContent): c is SystemSupersededByContent | SystemSupersedesContent {
+	return c.kind === 'superseded_by' || c.kind === 'supersedes';
 }
 function isDescriptionChange(c: SystemContent): c is SystemDescriptionChangeContent {
 	return c.kind === 'description_change';
@@ -141,6 +146,10 @@ export function SystemComment({ comment, projectId }: Props) {
 
 	if (content && isParentChange(content)) {
 		return <ParentChangeBody comment={comment} content={content} timestamp={timestamp} />;
+	}
+
+	if (content && isSupersede(content)) {
+		return <SupersedeBody content={content} timestamp={timestamp} />;
 	}
 
 	if (content && isDescriptionChange(content)) {
@@ -229,6 +238,67 @@ function StatusChangeBody({
 	);
 }
 
+/** A task's identifier inside an event row, linked to its page. */
+function EventTaskLink({
+	identifier,
+	projectSlug,
+	testId,
+}: {
+	identifier: string;
+	projectSlug: string;
+	testId?: string;
+}) {
+	return (
+		<Link
+			to="/projects/$projectId/tasks/$taskId"
+			params={{ projectId: projectSlug, taskId: identifier.toLowerCase() }}
+			className="text-xs text-info-soft-fg hover:underline"
+			data-testid={testId}
+		>
+			{identifier}
+		</Link>
+	);
+}
+
+/** One half of a supersede: what replaced this task, or what it replaced. */
+function SupersedeBody({
+	content,
+	timestamp,
+}: {
+	content: SystemSupersededByContent | SystemSupersedesContent;
+	timestamp: React.ReactNode;
+}) {
+	const { t, plural, language } = useI18n();
+	const task = content.task_identifier;
+	const link = (
+		<EventTaskLink identifier={task} projectSlug={content.project_slug} testId="supersede-link" />
+	);
+	return (
+		<div
+			className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2 leading-[26px]"
+			data-testid="supersede-comment"
+		>
+			<span className="text-xs text-text-2">
+				{content.kind === 'supersedes' ? (
+					<Trans k="comment.supersedes" vars={{ task: link }} />
+				) : (
+					<>
+						<Trans k="comment.supersededBy" vars={{ task: link }} />
+						{content.moved.length > 0 &&
+							` ${plural('comment.supersededMoved', content.moved.length, { task })}`}
+						{content.released.length > 0 &&
+							` ${t('comment.supersededReleased', {
+								task,
+								list: new Intl.ListFormat(language).format(content.released),
+							})}`}
+					</>
+				)}
+			</span>
+			{timestamp}
+		</div>
+	);
+}
+
 function ParentChangeBody({
 	comment,
 	content,
@@ -245,16 +315,7 @@ function ParentChangeBody({
 	const end = (identifier?: string | null, projectSlug?: string | null, testId?: string) => {
 		if (!identifier) return null;
 		if (!projectSlug) return <span className="text-xs text-text-2">{identifier}</span>;
-		return (
-			<Link
-				to="/projects/$projectId/tasks/$taskId"
-				params={{ projectId: projectSlug, taskId: identifier.toLowerCase() }}
-				className="text-xs text-info-soft-fg hover:underline"
-				data-testid={testId}
-			>
-				{identifier}
-			</Link>
-		);
+		return <EventTaskLink identifier={identifier} projectSlug={projectSlug} testId={testId} />;
 	};
 
 	const from = end(content.from_identifier, content.from_project_slug, 'parent-change-from');

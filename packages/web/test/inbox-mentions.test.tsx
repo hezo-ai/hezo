@@ -112,7 +112,7 @@ test("a notice Hezo raised reads through the thread's catalog sentence, not the 
 
 	await router.navigate({ to: '/projects/$projectId/inbox', params: { projectId: projectSlug } });
 
-	const card = await findByTestId('mention-card', undefined, { timeout: 10_000 });
+	const card = await findByTestId('ask-group-card', undefined, { timeout: 10_000 });
 	await waitFor(() =>
 		expect(card.textContent).toContain(
 			'Agents have used 123,456,789 tokens on this task since the admin last replied, past its limit of 100,000,000.',
@@ -121,9 +121,9 @@ test("a notice Hezo raised reads through the thread's catalog sentence, not the 
 	expect(queryByText(/Server-side English fallback/)).toBeNull();
 });
 
-test('inbox renders a admin mention card with author + snippet', async () => {
+test('an inbox card names who asked, on which task, and the ask itself', async () => {
 	let ctx: { projectSlug: string; taskIdentifier: string };
-	const { findByTestId, findByText, router } = await renderApp({
+	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
 		seed: async () => {
 			const ws = await seedWorkspace();
@@ -139,14 +139,12 @@ test('inbox renders a admin mention card with author + snippet', async () => {
 		params: { projectId: ctx!.projectSlug },
 	});
 
-	await findByTestId('mention-card', undefined, { timeout: 10_000 });
-	await findByText(/@architect/);
-	await findByText(/asked you on/);
-	await findByText(ctx!.taskIdentifier);
-	await findByText(/should we ship the new auth flow/);
+	const card = await findByTestId('ask-group-card', undefined, { timeout: 10_000 });
+	expect(card.textContent).toContain(`Architect asked you on ${ctx!.taskIdentifier}`);
+	expect(card.textContent).toMatch(/should we ship the new auth flow/i);
 });
 
-test('a mention card shows the authoring agent’s generated avatar next to their name', async () => {
+test('an inbox card shows the asking agent’s generated avatar next to their name', async () => {
 	let ctx: { projectSlug: string };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -164,7 +162,7 @@ test('a mention card shows the authoring agent’s generated avatar next to thei
 		params: { projectId: ctx!.projectSlug },
 	});
 
-	const card = await findByTestId('mention-card', undefined, { timeout: 10_000 });
+	const card = await findByTestId('ask-group-card', undefined, { timeout: 10_000 });
 	const img = card.querySelector<HTMLImageElement>('img');
 	expect(img).not.toBeNull();
 	// An agent has no uploaded image; its face is the sprite drawn from the spec
@@ -172,7 +170,7 @@ test('a mention card shows the authoring agent’s generated avatar next to thei
 	expect(img?.getAttribute('src') ?? '').toContain('data:image/svg+xml');
 });
 
-test('clicking a mention navigates to the task and marks it read', async () => {
+test('opening a card goes to the task and marks nothing read', async () => {
 	let ctx: {
 		projectSlug: string;
 		taskId: string;
@@ -201,7 +199,7 @@ test('clicking a mention navigates to the task and marks it read', async () => {
 		params: { projectId: ctx!.projectSlug },
 	});
 
-	const card = await helpers.findByTestId('mention-card', undefined, { timeout: 10_000 });
+	const card = await helpers.findByTestId('ask-group-card', undefined, { timeout: 10_000 });
 	await helpers.user.click(card);
 
 	// Component test runs against an in-memory router; the navigate call from the
@@ -214,23 +212,54 @@ test('clicking a mention navigates to the task and marks it read', async () => {
 	expect(path).toContain('/tasks/');
 	expect(path.toLowerCase()).toContain(ctx!.taskIdentifier.toLowerCase());
 
-	// Mark-as-read mutation fires optimistically and persists via the server.
+	// Opening the card is not viewing the ask: that happens in the thread, once
+	// its line has been on screen. Nothing is read yet.
 	const { db } = getTestContext();
-	const read = await db.query<{ read_at: string | null }>(
+	const row = await db.query<{ read_at: string | null }>(
 		'SELECT read_at FROM admin_mentions WHERE id = $1',
 		[ctx!.mentionId],
 	);
-	// Allow the mutation to land — retry a few times so the test isn't racy.
-	let updated = read.rows[0]?.read_at;
-	for (let i = 0; i < 20 && !updated; i++) {
-		await new Promise((r) => setTimeout(r, 25));
-		const again = await db.query<{ read_at: string | null }>(
-			'SELECT read_at FROM admin_mentions WHERE id = $1',
-			[ctx!.mentionId],
-		);
-		updated = again.rows[0]?.read_at;
-	}
-	expect(updated).not.toBeNull();
+	expect(row.rows[0]?.read_at).toBeNull();
+});
+
+test('several asks on one task share a card that counts them and opens the oldest unread', async () => {
+	let ctx: { projectSlug: string; oldestUnread: string };
+	const { findAllByTestId, findByTestId, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const { db } = getTestContext();
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Demo' });
+			const task = await seedTask(ws, project, { title: 'Chatty task' });
+			const seeded = [];
+			for (const [i, text] of ['seen already', 'older open ask', 'newest open ask'].entries()) {
+				const ask = await seedAgentAdminMention(ws, task, `@admin ${text}?`);
+				await db.query(
+					`UPDATE admin_mentions SET created_at = now() - ($2 || ' days')::interval WHERE id = $1`,
+					[ask.mentionId, String(3 - i)],
+				);
+				seeded.push(ask);
+			}
+			await markMentionRead(seeded[0].mentionId);
+			ctx = { projectSlug: project.slug, oldestUnread: seeded[1].commentPublicId };
+		},
+	});
+
+	await router.navigate({
+		to: '/projects/$projectId/inbox',
+		params: { projectId: ctx!.projectSlug },
+	});
+
+	const cards = await findAllByTestId('ask-group-card', undefined, { timeout: 10_000 });
+	expect(cards).toHaveLength(1);
+	expect((await findByTestId('ask-group-count')).textContent).toBe('2 asks');
+	expect((await findByTestId('ask-group-age')).textContent).toBe(
+		'Oldest 2 days ago · Latest 1 day ago',
+	);
+	expect(cards[0].textContent).toContain('Newest open ask');
+	expect(cards[0].textContent).not.toMatch(/older open ask/i);
+	expect(cards[0].textContent).not.toContain('Chatty task');
+	expect(cards[0].getAttribute('href')).toContain(`#comment-${ctx!.oldestUnread}`);
 });
 
 test('clicking a mention deep-links to and highlights the source comment', async () => {
@@ -262,7 +291,7 @@ test('clicking a mention deep-links to and highlights the source comment', async
 		params: { projectId: ctx!.projectSlug },
 	});
 
-	const card = await findByTestId('mention-card', undefined, { timeout: 10_000 });
+	const card = await findByTestId('ask-group-card', undefined, { timeout: 10_000 });
 	await user.click(card);
 
 	// The click runs navigate({ hash: 'comment-<id>' }). The redesigned
@@ -311,10 +340,10 @@ test('inbox shows read mentions as history and highlights unread ones', async ()
 
 	// The inbox defaults to the Unread filter; switch to All to see read + unread together.
 	await user.click(await findByText('All'));
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(2), {
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(2), {
 		timeout: 10_000,
 	});
-	const cards = await findAllByTestId('mention-card');
+	const cards = await findAllByTestId('ask-group-card');
 	const flags = cards.map((c) => c.getAttribute('data-unread')).sort();
 	expect(flags).toEqual(['false', 'true']);
 });
@@ -342,14 +371,14 @@ test('read/unread filter and keyword search narrow the inbox', async () => {
 
 	// The inbox defaults to Unread; switch to All to establish the 2-card baseline.
 	await user.click(await findByText('All'));
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(2), {
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(2), {
 		timeout: 10_000,
 	});
 
 	// Unread filter keeps only the unread card.
 	await user.click(await findByText('Unread'));
 	await waitFor(async () => {
-		const cards = await findAllByTestId('mention-card');
+		const cards = await findAllByTestId('ask-group-card');
 		expect(cards.length).toBe(1);
 		expect(cards[0].getAttribute('data-unread')).toBe('true');
 	});
@@ -357,18 +386,18 @@ test('read/unread filter and keyword search narrow the inbox', async () => {
 	// Read filter keeps only the read card.
 	await user.click(await findByText('Read'));
 	await waitFor(async () => {
-		const cards = await findAllByTestId('mention-card');
+		const cards = await findAllByTestId('ask-group-card');
 		expect(cards.length).toBe(1);
 		expect(cards[0].getAttribute('data-unread')).toBe('false');
 	});
 
 	// Back to all, then keyword search narrows to the matching ticket.
 	await user.click(await findByText('All'));
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(2));
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(2));
 	const searchBox = await findByLabelText('Search inbox');
 	await user.type(searchBox, 'banana');
 	await waitFor(async () => {
-		const cards = await findAllByTestId('mention-card');
+		const cards = await findAllByTestId('ask-group-card');
 		expect(cards.length).toBe(1);
 		expect(cards[0].getAttribute('data-unread')).toBe('false');
 	});
@@ -398,13 +427,13 @@ test('archived mentions are hidden by default and shown under the Archived filte
 
 	// The All filter shows only the active (non-archived) mention; the archived one is hidden.
 	await user.click(await findByText('All'));
-	await findByText(/active decision/, undefined, { timeout: 10_000 });
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(1));
+	await findByText(/active decision/i, undefined, { timeout: 10_000 });
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(1));
 
 	// The Archived filter reveals the archived mention and hides the active one.
 	await user.click(await findByText('Archived'));
-	await findByText(/old decision/, undefined, { timeout: 10_000 });
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(1));
+	await findByText(/old decision/i, undefined, { timeout: 10_000 });
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(1));
 });
 
 test('mark all as read clears every unread mention', async () => {
@@ -428,14 +457,14 @@ test('mark all as read clears every unread mention', async () => {
 	});
 
 	// Defaults to the Unread filter — both mentions are present.
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(2), {
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(2), {
 		timeout: 10_000,
 	});
 
 	await user.click(getByText('Mark all as read'));
 
 	// Unread view empties out once the mutation lands and the list refetches.
-	await waitFor(() => expect(queryByTestId('mention-card')).toBeNull(), { timeout: 10_000 });
+	await waitFor(() => expect(queryByTestId('ask-group-card')).toBeNull(), { timeout: 10_000 });
 
 	// Both rows persisted read_at server-side.
 	const { db } = getTestContext();
@@ -448,7 +477,7 @@ test('mark all as read clears every unread mention', async () => {
 
 	// The read mentions are still visible under the Read filter.
 	await user.click(await findByText('Read'));
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(2), {
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(2), {
 		timeout: 10_000,
 	});
 });

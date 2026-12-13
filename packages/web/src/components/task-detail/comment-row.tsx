@@ -8,6 +8,7 @@ import {
 	useCommentBody,
 } from '../../hooks/use-comments';
 import { useCopyFeedback } from '../../hooks/use-copy-feedback';
+import type { TaskAsk, TaskAskMarkers } from '../../hooks/use-task-ask-markers';
 import { agentAvatarUrl } from '../../lib/agent-avatar';
 import { useI18n } from '../../lib/i18n';
 import { agentDisplayName } from '../agent-identity-tooltip';
@@ -25,6 +26,7 @@ import {
 import { ActorBadge } from '../ui/actor-badge';
 import { Avatar } from '../ui/avatar';
 import { Button } from '../ui/button';
+import { AskRow } from './ask-row';
 
 /**
  * Copies a comment's markdown body to the clipboard, swapping its icon to a
@@ -71,7 +73,15 @@ function CommentBodyPlaceholder({ textLength }: { textLength: number | null }) {
 	);
 }
 
-interface CommentRowProps {
+interface CommentRowProps extends CommentContentProps {
+	/** The ask this comment puts to the admin, when the visit began with it unseen. */
+	ask: TaskAsk | undefined;
+	askTotal: number;
+	markAskSeen: TaskAskMarkers['markSeen'];
+	scrollParent: HTMLElement | null;
+}
+
+interface CommentContentProps {
 	comment: CommentSkeleton;
 	comments: CommentSkeleton[];
 	projectId: string;
@@ -86,14 +96,38 @@ interface CommentRowProps {
 	working?: boolean;
 }
 
+/** One row of the thread: the comment, beside its marker when it asks the admin something. */
+export function CommentRow({
+	ask,
+	askTotal,
+	markAskSeen,
+	scrollParent,
+	...content
+}: CommentRowProps) {
+	const { comment, projectId, taskId } = content;
+	const { data: body } = useCommentBody(projectId, taskId, comment.id);
+	if (!ask) return <CommentContent {...content} />;
+	return (
+		<AskRow
+			ask={ask}
+			total={askTotal}
+			ready={!skeletonNeedsBody(comment) || body !== undefined}
+			scrollParent={scrollParent}
+			markSeen={markAskSeen}
+		>
+			<CommentContent {...content} />
+		</AskRow>
+	);
+}
+
 /**
- * One row of the lazy comments feed. Inline-event rows (system/run) render
+ * The comment itself, rendered lazily. Inline-event rows (system/run) render
  * straight from the skeleton. Other rows render their chrome (avatar, author,
  * timestamp) from the skeleton immediately and lazily load their body — the feed
  * triggers the batched fetch on scroll-dwell; this row subscribes via
  * `useCommentBody` and swaps its placeholder for the real body once it lands.
  */
-export function CommentRow({
+function CommentContent({
 	comment: c,
 	comments,
 	projectId,
@@ -105,7 +139,7 @@ export function CommentRow({
 	observeCommentRow,
 	onStartReply,
 	working,
-}: CommentRowProps) {
+}: CommentContentProps) {
 	const { t } = useI18n();
 	const needsBody = skeletonNeedsBody(c);
 	const { data: body } = useCommentBody(projectId, taskId, c.id);
@@ -139,7 +173,7 @@ export function CommentRow({
 				id={`comment-${c.public_id}`}
 				ref={observeCommentRow}
 				data-comment-id={c.id}
-				className={`flex items-start gap-2.5 scroll-mt-20 pb-4 ${isHighlighted ? 'rounded-md ring-2 ring-info/60 transition-shadow' : ''}`}
+				className={`flex items-start gap-2.5 scroll-mt-[calc(var(--container-banner-h,0px)_+_5rem)] pb-4 ${isHighlighted ? 'rounded-md ring-2 ring-info/60 transition-shadow' : ''}`}
 				data-testid="comment-item"
 				data-comment-highlighted={isHighlighted ? 'true' : undefined}
 			>
@@ -176,7 +210,7 @@ export function CommentRow({
 			id={`comment-${c.public_id}`}
 			ref={observeCommentRow}
 			data-comment-id={c.id}
-			className={`flex gap-2.5 scroll-mt-20 pb-4 ${isHighlighted ? 'rounded-md ring-2 ring-info/60 transition-shadow' : ''}`}
+			className={`flex gap-2.5 scroll-mt-[calc(var(--container-banner-h,0px)_+_5rem)] pb-4 ${isHighlighted ? 'rounded-md ring-2 ring-info/60 transition-shadow' : ''}`}
 			data-testid="comment-item"
 			data-comment-highlighted={isHighlighted ? 'true' : undefined}
 			data-coach-review={coachReview ? 'true' : undefined}

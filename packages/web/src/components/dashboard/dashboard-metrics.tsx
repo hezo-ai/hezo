@@ -1,4 +1,9 @@
-import { AgentAdminStatus, GoalHealth, type GoalWithProject } from '@hezo/shared';
+import {
+	AgentAdminStatus,
+	GoalHealth,
+	type GoalWithProject,
+	type ProjectNeedsYou,
+} from '@hezo/shared';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useAgents } from '../../hooks/use-agents';
@@ -127,16 +132,20 @@ function goalRollup(goals: GoalWithProject[]): { percent: number; offTrack: numb
 export function DashboardMetrics({
 	projectId,
 	goals,
-	actionCount,
+	needsYou,
+	blockedCount,
 	isInternal,
 }: {
 	projectId: string;
 	goals: GoalWithProject[];
-	actionCount: number;
+	needsYou: ProjectNeedsYou | undefined;
+	blockedCount: number;
 	/** HQ has neither goals nor a budget, so those two tiles are dropped rather than shown empty. */
 	isInternal: boolean;
 }) {
-	const { t } = useI18n();
+	const { t, plural } = useI18n();
+	const cardCount = needsYou?.card_count ?? 0;
+	const askCount = needsYou?.ask_count ?? 0;
 	const project = useProjectMeta(projectId);
 	const { data: agents } = useAgents(projectId, AgentAdminStatus.Enabled);
 	const { data: budget } = useBudgetStatus(projectId, { enabled: !isInternal });
@@ -152,8 +161,9 @@ export function DashboardMetrics({
 			projectId={projectId}
 			to="/projects/$projectId/inbox"
 			label={t('dashboard.metric.needsYou')}
-			value={String(actionCount)}
-			valueClass={actionCount > 0 ? 'text-accent' : 'text-text-1'}
+			value={String(cardCount)}
+			detail={askCount > 0 ? plural('ask.count', askCount) : undefined}
+			valueClass={cardCount > 0 ? 'text-accent' : 'text-text-1'}
 		/>,
 		<Metric
 			key="active-agents"
@@ -172,6 +182,7 @@ export function DashboardMetrics({
 			to="/projects/$projectId/tasks"
 			label={t('dashboard.metric.openTasks')}
 			value={String(project?.open_task_count ?? 0)}
+			detail={blockedCount > 0 ? plural('dashboard.workInFlight.blocked', blockedCount) : undefined}
 		/>,
 	];
 

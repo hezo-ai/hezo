@@ -2,7 +2,7 @@ import { Language } from '@hezo/shared';
 import { expect, test } from 'vitest';
 import type { SystemContent } from '../src/components/comment-content';
 import { CATALOGS } from '../src/lib/i18n/catalogs';
-import { inboxRowSnippet } from '../src/lib/inbox-row-kind';
+import { askLine } from '../src/lib/inbox-row-kind';
 import { type NoticeTextLocale, systemNoticeText } from '../src/lib/system-notice-text';
 
 /** A reader's locale built straight from a catalog, as the provider builds it. */
@@ -89,10 +89,18 @@ test('a credential-model notice reads as its opening sentence, by its kind', () 
 test('any other system comment has no notice text, so the row keeps its own words', () => {
 	const locale = localeFor(Language.En);
 	expect(systemNoticeText({ kind: 'status_change' } as SystemContent, locale)).toBeNull();
-	expect(inboxRowSnippet({ snippet: 'Please weigh in.', notice: null }, locale)).toBe(
-		'Please weigh in.',
-	);
+	const ask = { credential_name: null, notice: null };
+	expect(askLine({ ...ask, snippet: 'Please weigh in.' }, locale)).toBe('Please weigh in.');
 	expect(
-		inboxRowSnippet({ snippet: 'English fallback', notice: { kind: 'title_change' } }, locale),
+		askLine({ ...ask, snippet: 'English fallback', notice: { kind: 'title_change' } }, locale),
 	).toBe('English fallback');
+});
+
+test('a credential request reads as what to provide, then how', () => {
+	const ask = { credential_name: 'DEPLOY_KEY', notice: null };
+	const locale = localeFor(Language.En);
+	expect(askLine({ ...ask, snippet: 'Paste it from the provider.' }, locale)).toBe(
+		'Provide DEPLOY_KEY. Paste it from the provider.',
+	);
+	expect(askLine({ ...ask, snippet: '' }, locale)).toBe('Provide DEPLOY_KEY.');
 });

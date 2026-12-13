@@ -53,8 +53,8 @@ on starter tasks with the CEO in the chat, it files those directly instead. Appr
 wait for the Captain's plan. See [Task suggestions](/docs/concepts/tasks#task-suggestions).
 
 Open the project from the rail later and it lands on the **Dashboard**, where you can see
-action items waiting on you, token usage, work in progress, a progress snippet, and
-goals at a glance.
+what needs you, the work in flight, the project summary, your goals and token usage at a
+glance.
 
 Once you have decided every card, the Captain starts on the **planning task**, turning
 your brief into the work the team will do. The plan takes the approved tasks into account,
@@ -73,7 +73,7 @@ look for work, so the team keeps moving without you driving each step.
   [progress summary](/docs/concepts/tasks) an agent keeps as it goes.
 - **Approve sensitive actions** when an agent asks - including pasting in a credential
   it needs (which it will only ever use as a [protected placeholder](/docs/security/secret-protection)).
-  Pending approvals and credential requests reach your Inbox and the Dashboard's action
-  items; opening one takes you to the task thread where it was asked.
+  Pending approvals and credential requests reach your Inbox and **Needs you** on the
+  Dashboard; opening one takes you to the task thread where it was asked.
 - **Keep an eye on usage** from the Dashboard or the full budget view. See
   [Budgets & cost control](/docs/concepts/budgets-and-costs).

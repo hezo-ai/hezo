@@ -4,7 +4,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 import { useAgentLookup } from '../../hooks/use-agent-lookup';
 import { type Task, useTaskAncestors, type useUpdateTask } from '../../hooks/use-tasks';
 import { formatDuration } from '../../lib/format-duration';
-import { useI18n } from '../../lib/i18n';
+import { Trans, useI18n } from '../../lib/i18n';
 import { AgentRef } from '../agent-ref';
 import { SummaryDetailsProse } from '../summary-details-prose';
 import { TaskPriorityBadge } from '../task-priority-badge';
@@ -242,6 +242,21 @@ export function TaskHeader({
 						/>
 					</Badge>
 				)}
+				{task.superseded_by_identifier && (
+					<SupersedeBadge
+						k="tasks.supersededBy"
+						identifier={task.superseded_by_identifier}
+						projectSlug={taskProjectSlug}
+					/>
+				)}
+				{task.supersedes?.map((identifier) => (
+					<SupersedeBadge
+						key={identifier}
+						k="tasks.supersedes"
+						identifier={identifier}
+						projectSlug={taskProjectSlug}
+					/>
+				))}
 				{!task.has_active_run && task.queued_wakeup && (
 					<Badge color="blue" className="gap-1" testId="task-queued-badge">
 						<span className="inline-block w-1.5 h-1.5 rounded-full bg-info-soft-fg" />
@@ -319,6 +334,32 @@ export function TaskHeader({
 				</div>
 			</div>
 		</>
+	);
+}
+
+/** Names the other half of a supersede, and opens it. */
+function SupersedeBadge({
+	k,
+	identifier,
+	projectSlug,
+}: {
+	k: 'tasks.supersededBy' | 'tasks.supersedes';
+	identifier: string;
+	projectSlug: string;
+}) {
+	return (
+		<Link
+			to="/projects/$projectId/tasks/$taskId"
+			params={{ projectId: projectSlug, taskId: identifier.toLowerCase() }}
+			className="inline-flex hover:underline"
+			data-testid="task-supersede-link"
+		>
+			<Badge color="neutral" className="gap-1">
+				<span>
+					<Trans k={k} vars={{ task: <span className="font-mono">{identifier}</span> }} />
+				</span>
+			</Badge>
+		</Link>
 	);
 }
 

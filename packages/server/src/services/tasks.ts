@@ -29,7 +29,7 @@ export const TASK_COLUMNS_BARE = `id, team_id, project_id, assignee_id, parent_t
 	number, identifier, title, description, rules,
 	status, priority, labels,
 	progress_summary, progress_summary_updated_at, progress_summary_updated_by,
-	branch_name, runtime_type, goal_id,
+	branch_name, runtime_type, goal_id, superseded_by_task_id,
 	created_at, updated_at`;
 
 export interface CreateTaskInput {

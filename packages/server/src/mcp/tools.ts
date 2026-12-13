@@ -125,7 +125,8 @@ import {
 	detectQuotedMentionTokens,
 	detectUnlinkedGitHubReferences,
 	detectUnlinkedTeammateReferences,
-	extractMentionSlugs,
+	extractNotifiedSlugs,
+	hasSilentAdminMention,
 } from '../lib/mentions';
 import { assertNoBlockingRun } from '../lib/reassign-guard';
 import {
@@ -242,6 +243,7 @@ import {
 	recordParentChange,
 	recordTaskLinks,
 	recordTitleChange,
+	supersededLinkSets,
 	TASK_COMMENT_ROW_COLUMNS,
 	type TaskUpdateMutationRow,
 	type TaskUpdateSnapshot,
@@ -249,6 +251,7 @@ import {
 	taskUpdateMutationSql,
 	taskUpdateValueChanged,
 } from '../services/task-events';
+import { ancestorBlockerWarning, taskQualityWarnings } from '../services/task-lint';
 import {
 	fileTaskSuggestion,
 	TASK_SUGGESTIONS_LABEL,
@@ -417,7 +420,7 @@ async function buildPassiveMentionWarning(
 	// name-drop). Saying "no wakeup was created" there would be false, and the
 	// mismatch IS the finding: the ask wears the mark that notifies no one while
 	// something that asks for nothing wears the live one.
-	const activeElsewhere = new Set(extractMentionSlugs(content));
+	const activeElsewhere = new Set(extractNotifiedSlugs(content));
 	const misplaced = offenders.filter((s) => activeElsewhere.has(s));
 	const misplacedNote =
 		misplaced.length > 0
@@ -441,32 +444,47 @@ async function buildPassiveMentionWarning(
 
 /**
  * Returns a warning when a comment writes an ACTIVE `@<slug>` while merely
- * describing a mention that lives in another comment ("the @admin mention in
+ * describing a mention that lives in another comment ("the @architect ping in
  * TASK-7#comment-9") — the renderer and the wakeup fan-out can't tell that from
- * a real ask, so it wakes the teammate (or lands an admin-inbox row) here. The
- * fix offered is backticks, which keep the quoted token literal; the server
- * never rewrites the comment. Same scoping as buildUnlinkedMentionWarning;
- * best-effort and non-blocking.
+ * a real ask, so it wakes the teammate here. The fix offered is backticks, which
+ * keep the quoted token literal; the server never rewrites the comment. `@admin`
+ * is left to buildSilentAdminMentionWarning, because a narrated one notifies
+ * nobody. Same scoping as buildUnlinkedMentionWarning; best-effort and
+ * non-blocking.
  */
 async function buildNarratedMentionWarning(
 	knownSlugs: string[],
 	content: string,
 ): Promise<string | null> {
-	const offenders = detectNarratedActiveMentions(content, knownSlugs);
+	const offenders = detectNarratedActiveMentions(content, knownSlugs).filter(
+		(slug) => slug !== ADMIN_MENTION_SLUG,
+	);
 	if (offenders.length === 0) return null;
 	const named = offenders.map((s) => `@${s}`).join(', ');
 	const fixes = offenders.map((s) => `\`@${s}\``).join(', ');
-	const adminNote = offenders.includes(ADMIN_MENTION_SLUG)
-		? ` Note that a narrated @${ADMIN_MENTION_SLUG} lands a fresh unanswered admin ask - the exact ` +
-			`condition that blocks this task from going done - so writing *about* an admin question ` +
-			`this way deepens the block instead of describing it.`
-		: '';
 	return (
 		`You wrote ${named} as a live mention while describing a mention that lives elsewhere - ` +
 		`that notifies here and now, it does not point at the other comment. Wrap the quoted ` +
 		`token in backticks (${fixes}) so it renders as literal text and wakes no one; keep an ` +
 		`active mention only for an ask you are actually making in this comment. To refer to the ` +
-		`person rather than the token, use the passive form (@@${offenders[0]}).${adminNote}`
+		`person rather than the token, use the passive form (@@${offenders[0]}).`
+	);
+}
+
+/**
+ * Returns a warning when a comment's only `@admin` reports on contacting the
+ * admin instead of asking them something, so the fan-out notified nobody. The
+ * author is told because the server read their intent: if it read it wrong, the
+ * ask is otherwise lost without a trace. Pure text, no DB read.
+ */
+function buildSilentAdminMentionWarning(content: string): string | null {
+	if (!hasSilentAdminMention(content)) return null;
+	const token = `@${ADMIN_MENTION_SLUG}`;
+	return (
+		`Your ${token} did not reach the admin's inbox, because the sentence talks about ` +
+		`contacting the admin and asks for nothing. If you do need the admin to act, edit this ` +
+		`comment to ask directly: "${token} - please ...". If you were only reporting, wrap the ` +
+		`token in backticks (\`${token}\`) so it does not render as a live mention.`
 	);
 }
 
@@ -641,7 +659,7 @@ async function buildTerminalTaskAskWarning(
 	taskId: string,
 	content: string,
 ): Promise<string | null> {
-	if (extractMentionSlugs(content).length === 0) return null;
+	if (extractNotifiedSlugs(content).length === 0) return null;
 	const r = await db.query<{ status: string }>(
 		'SELECT status::text AS status FROM tasks WHERE id = $1',
 		[taskId],
@@ -665,7 +683,7 @@ const COLLAPSED_DETAILS_NOTE = `Text below a \`${SUMMARY_DETAILS_HEADING}\` line
  */
 function buildSummaryDetailsWarning(content: string): string | null {
 	try {
-		const warnings = summaryDetailsWarnings(content, extractMentionSlugs);
+		const warnings = summaryDetailsWarnings(content, extractNotifiedSlugs);
 		return warnings.length > 0 ? warnings.join(' ') : null;
 	} catch (e) {
 		log.error('Failed to check the summary and technical details shape:', e);
@@ -704,6 +722,55 @@ async function withReferenceWarnings<T extends object>(
 		.filter((w): w is string => Boolean(w))
 		.join(' ');
 	return warning ? { ...result, warning } : result;
+}
+
+/** What a call that files a task says about it. A task always has a place and a description, if only a blank one. */
+function newTaskText(args: Record<string, unknown>) {
+	const description = typeof args.description === 'string' ? args.description : undefined;
+	return {
+		title: args.title as string,
+		description: description ?? '',
+		references: description,
+		placed: true,
+	};
+}
+
+/** Add an advisory to a write result, after any it already carries. */
+function withWarning<T extends object>(result: T, ...warnings: (string | null)[]): T {
+	const warning = [(result as { warning?: string }).warning, ...warnings].filter(Boolean).join(' ');
+	return warning ? { ...result, warning } : result;
+}
+
+/**
+ * Attach the advisories for a task an agent wrote: the reference warnings over
+ * `references`, then how the task reads and where it sits on the board (see
+ * `taskQualityWarnings`). `written` carries only what the call set. Like the
+ * reference warnings, they never block the already-persisted write.
+ */
+async function withTaskWarnings<T extends object>(
+	db: Db,
+	auth: AuthInfo,
+	teamId: string,
+	written: { title?: string; description?: string; references?: string; placed: boolean },
+	task: T,
+): Promise<T> {
+	if (auth.type !== AuthType.Agent) return task;
+	const row = task as unknown as Parameters<typeof taskQualityWarnings>[1];
+	const { references, description } = written;
+	const result = await withReferenceWarnings(
+		db,
+		auth,
+		teamId,
+		row.project_id,
+		references,
+		task,
+		description,
+	);
+	const quality = await taskQualityWarnings(db, row, written).catch((e) => {
+		log.error('Failed to check how a task reads:', e);
+		return [];
+	});
+	return withWarning(result, ...quality);
 }
 
 /** Flag an agent run as having produced output. Idempotent and self-contained. */
@@ -1821,15 +1888,7 @@ export function registerTools(
 			// and remembers where it came from, so completion and blocked receipts
 			// can find their way back. No-op for every other caller.
 			await recordChatTaskOrigin(db, wsManager, auth, created);
-			return withReferenceWarnings(
-				db,
-				auth,
-				scope.teamId,
-				scope.projectId,
-				args.description as string | undefined,
-				created,
-				args.description as string | undefined,
-			);
+			return withTaskWarnings(db, auth, scope.teamId, newTaskText(args), created);
 		},
 		db,
 		{ write: true },
@@ -2274,20 +2333,16 @@ export function registerTools(
 			for (const r of results) {
 				if (r.ok) await recordChatTaskOrigin(db, wsManager, auth, r.task);
 			}
-			// Per-item advisory: flag a created task whose own description backticked
-			// a real entity. Keyed by the result index back to the source item.
+			// Per-item advisories, keyed by the result index back to the source item.
 			return Promise.all(
 				results.map(async (r) => {
 					if (!r.ok) return r;
-					const description = items[r.index]?.description;
-					const task = await withReferenceWarnings(
+					const task = await withTaskWarnings(
 						db,
 						auth,
 						scope.teamId,
-						scope.projectId,
-						typeof description === 'string' ? description : undefined,
+						newTaskText(items[r.index] ?? {}),
 						r.task,
-						typeof description === 'string' ? description : undefined,
 					);
 					return { ...r, task };
 				}),
@@ -2488,7 +2543,10 @@ export function registerTools(
 						continue;
 					}
 					if (key === 'status') {
-						sets.push(`status = $${idx}::task_status`);
+						sets.push(
+							`status = $${idx}::task_status`,
+							...supersededLinkSets(persistedVal as string),
+						);
 					} else if (key === 'priority') {
 						sets.push(`priority = $${idx}::task_priority`);
 					} else if (key === 'runtime_type') {
@@ -2686,14 +2744,17 @@ export function registerTools(
 			const updatedText = [args.description, args.progress_summary, args.rules]
 				.filter((v): v is string => typeof v === 'string')
 				.join('\n');
-			return withReferenceWarnings(
+			return withTaskWarnings(
 				db,
 				auth,
 				teamId,
-				scope.projectId,
-				updatedText || undefined,
+				{
+					title: args.title as string | undefined,
+					description: args.description as string | undefined,
+					references: updatedText || undefined,
+					placed: args.parent_task_id !== undefined,
+				},
 				updatedRow,
-				typeof args.description === 'string' ? args.description : undefined,
 			);
 		},
 		db,
@@ -2728,7 +2789,7 @@ export function registerTools(
 			if (r.rows.length === 0) return { error: 'Dependency already exists' };
 			const actorMemberId = auth.type === AuthType.Agent ? auth.memberId : null;
 			await reconcileBlockedStatus(db, teamId, taskId, actorMemberId, wsManager);
-			return r.rows[0];
+			return withWarning(r.rows[0] as object, await ancestorBlockerWarning(db, taskId));
 		},
 		db,
 		{ write: true },
@@ -4107,6 +4168,7 @@ export function registerTools(
 					narratedWarning,
 					backtickWarning,
 					buildUnlinkedGitHubReferenceWarning(commentText),
+					buildSilentAdminMentionWarning(commentText),
 					terminalAskWarning,
 					buildSummaryDetailsWarning(commentText),
 				]
@@ -4258,6 +4320,7 @@ export function registerTools(
 				narratedWarning,
 				backtickWarning,
 				buildUnlinkedGitHubReferenceWarning(args.content as string),
+				buildSilentAdminMentionWarning(args.content as string),
 				buildSummaryDetailsWarning(args.content as string),
 			]
 				.filter((w): w is string => Boolean(w))

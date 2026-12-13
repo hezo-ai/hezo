@@ -1,6 +1,7 @@
 import {
 	formatTaskStatus,
 	isLastRunFailed,
+	OPEN_TASK_STATUSES,
 	TASK_LIST_SORT_DIRS,
 	TASK_LIST_SORT_FIELDS,
 	TaskStatus,
@@ -42,7 +43,7 @@ import { Tooltip } from './ui/tooltip';
 
 const ALL_STATUSES = Object.values(TaskStatus) as string[];
 const TERMINAL_STATUS_SET = new Set<string>(TERMINAL_TASK_STATUSES);
-const DEFAULT_OPEN_STATUSES: string[] = ALL_STATUSES.filter((s) => !TERMINAL_STATUS_SET.has(s));
+const DEFAULT_OPEN_STATUSES: string[] = [...OPEN_TASK_STATUSES];
 /**
  * Task statuses pinned in the top "In progress" section (also excluded from the
  * main list). `blocked` belongs here rather than in the backlog: it is work
@@ -160,7 +161,7 @@ type TaskRow = Pick<
 	| 'assignee_name'
 	| 'assignee_type'
 	| 'has_active_run'
-	| 'has_unread_admin_mention'
+	| 'unread_ask_count'
 	| 'last_run_status'
 	| 'queued_wakeup'
 > & { depth: number };
@@ -540,7 +541,7 @@ export function TaskList({ projectId }: TaskListProps) {
 								</span>
 							</Tooltip>
 						)}
-						{row.has_unread_admin_mention && (
+						{row.unread_ask_count > 0 && (
 							<Tooltip content="Unread mention - needs your review">
 								<AtSign
 									role="img"

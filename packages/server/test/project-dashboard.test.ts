@@ -1,9 +1,15 @@
 /**
  * Tests for the per-project dashboard data surface:
  *   - GET /projects/:projectId/agents  (includes active_run per agent)
- *   - GET /projects/:projectId/inbox/needs-you  (action items + action_count)
+ *   - GET /projects/:projectId/inbox/needs-you  (what waits on the admin)
  */
-import { ApprovalStatus, ApprovalType, GoalHealth, TaskStatus } from '@hezo/shared';
+import {
+	ApprovalStatus,
+	ApprovalType,
+	GoalHealth,
+	type ProjectNeedsYou,
+	TaskStatus,
+} from '@hezo/shared';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Db } from '../src/db/database';
@@ -178,14 +184,18 @@ it('GET /agents returns active_run with task_project_id when agent is running on
 // GET /inbox/needs-you — action items aggregation
 // ---------------------------------------------------------------------------
 
-it('GET /inbox/needs-you returns empty items when nothing is pending', async () => {
+it('GET /inbox/needs-you returns empty lists when nothing is pending', async () => {
 	const res = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 		headers: authHeader(token),
 	});
 	expect(res.status).toBe(200);
-	const body = (await res.json()).data as { items: unknown[]; action_count: number };
-	expect(body.items).toEqual([]);
-	expect(body.action_count).toBe(0);
+	expect((await res.json()).data).toEqual({
+		ask_groups: [],
+		approvals: [],
+		card_count: 0,
+		task_count: 0,
+		ask_count: 0,
+	});
 });
 
 it('GET /inbox/needs-you includes pending hire approvals with no project_id or task_id', async () => {
@@ -216,12 +226,9 @@ it('GET /inbox/needs-you includes pending hire approvals with no project_id or t
 	const res = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 		headers: authHeader(token),
 	});
-	const body = (await res.json()).data as {
-		items: Array<{ kind: string; approval?: { type: string } }>;
-		action_count: number;
-	};
-	expect(body.items.some((n) => n.kind === 'approval' && n.approval?.type === 'hire')).toBe(true);
-	expect(body.action_count).toBeGreaterThanOrEqual(1);
+	const body = (await res.json()).data as ProjectNeedsYou;
+	expect(body.approvals.some((a) => a.type === 'hire')).toBe(true);
+	expect(body.card_count).toBe(1);
 });
 
 it('GET /inbox/needs-you lists a pending credential request as an unread inbox row', async () => {
@@ -247,21 +254,13 @@ it('GET /inbox/needs-you lists a pending credential request as an unread inbox r
 	const res = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 		headers: authHeader(token),
 	});
-	const body = (await res.json()).data as {
-		items: Array<{
-			kind: string;
-			mention?: { content_type: string; credential_name: string | null };
-		}>;
-		action_count: number;
-	};
-	// It rides the mention shape, discriminated by the comment it points at, so
-	// every surface the inbox feeds renders it without a new item kind.
-	expect(body.items.every((n) => n.kind === 'approval' || n.kind === 'mention')).toBe(true);
-	const credential = body.items.find(
-		(n) => n.mention?.content_type === 'credential_request',
-	)?.mention;
-	expect(credential?.credential_name).toBe('DASH_API_KEY');
-	expect(body.action_count).toBeGreaterThanOrEqual(1);
+	const body = (await res.json()).data as ProjectNeedsYou;
+	// It rides the ask shape, discriminated by the comment it points at, so every
+	// surface the inbox feeds renders it without a kind of its own.
+	expect(body.ask_groups).toHaveLength(1);
+	expect(body.ask_groups[0].latest.content_type).toBe('credential_request');
+	expect(body.ask_groups[0].latest.credential_name).toBe('DASH_API_KEY');
+	expect(body.task_count).toBe(1);
 });
 
 it('GET /inbox/needs-you includes unread admin mentions', async () => {
@@ -283,11 +282,11 @@ it('GET /inbox/needs-you includes unread admin mentions', async () => {
 	const res = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 		headers: authHeader(token),
 	});
-	const body = (await res.json()).data as {
-		items: Array<{ kind: string; mention?: { comment_public_id: string } }>;
-	};
-	const mention = body.items.find((n) => n.kind === 'mention');
-	expect(mention?.mention?.comment_public_id).toBe(comment.rows[0].public_id);
+	const body = (await res.json()).data as ProjectNeedsYou;
+	// The credential request and this ask share a task: one entry, two asks.
+	expect(body.task_count).toBe(1);
+	expect(body.ask_count).toBe(2);
+	expect(body.ask_groups[0].latest.comment_public_id).toBe(comment.rows[0].public_id);
 });
 
 it('GET /inbox/needs-you also works when :projectId is the UUID', async () => {

@@ -604,6 +604,39 @@ test('parent_change links both ends of a move', async () => {
 	expect((await findByTestId('parent-change-comment')).textContent).toContain('moved this task');
 });
 
+test('a superseded task names its replacement and what became of the tasks that waited', async () => {
+	const { findByTestId } = renderNode(
+		<SystemComment
+			comment={comment({
+				kind: 'superseded_by',
+				task_identifier: 'OP-9',
+				project_slug: 'ops',
+				moved: ['OP-5', 'OP-6'],
+				released: ['OP-7'],
+			})}
+		/>,
+	);
+	expect((await findByTestId('supersede-link')).getAttribute('href')).toBe(
+		'/projects/ops/tasks/op-9',
+	);
+	const text = (await findByTestId('supersede-comment')).textContent;
+	expect(text).toContain('Superseded by OP-9. Continue the work there.');
+	expect(text).toContain('2 tasks that waited on this one now wait on OP-9.');
+	expect(text).toContain('No longer waiting, because OP-9 cannot finish first: OP-7.');
+});
+
+test('the replacement names the task it took over, and nothing else', async () => {
+	const { findByTestId } = renderNode(
+		<SystemComment
+			comment={comment({ kind: 'supersedes', task_identifier: 'OP-4', project_slug: 'ops' })}
+		/>,
+	);
+	expect((await findByTestId('supersede-comment')).textContent).toContain('Supersedes OP-4.');
+	expect((await findByTestId('supersede-link')).getAttribute('href')).toBe(
+		'/projects/ops/tasks/op-4',
+	);
+});
+
 test('parent_change on a promotion has no destination link', async () => {
 	const { findByTestId, queryByTestId } = renderNode(
 		<SystemComment

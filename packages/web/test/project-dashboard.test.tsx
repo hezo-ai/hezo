@@ -1,4 +1,4 @@
-import { GoalHealth, HQ_PROJECT_SLUG, TaskStatus } from '@hezo/shared';
+import { DASHBOARD_OUTCOME_LIMIT, GoalHealth, HQ_PROJECT_SLUG, TaskStatus } from '@hezo/shared';
 import { waitFor } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { getTestContext, renderApp } from './helpers/render';
@@ -186,7 +186,7 @@ test('the usage card omits the sparkline with a single day of history', async ()
 	expect(queryByTestId('dashboard-spend-sparkline')).toBeNull();
 });
 
-test('the page bands run metrics, summary, live agents, then the two columns', async () => {
+test('the page leads with metrics and what needs the reader, then work, then the readouts', async () => {
 	const ref = { slug: '' };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -215,10 +215,10 @@ test('the page bands run metrics, summary, live agents, then the two columns', a
 		dashboard.querySelectorAll(
 			[
 				'[data-testid="dashboard-metrics"]',
+				'[data-testid="dashboard-needs-you"]',
+				'[data-testid="dashboard-work-in-flight"]',
 				'[data-testid="project-progress-summary"]',
 				'[data-testid="dashboard-active-agents"]',
-				'[data-testid="dashboard-action-items"]',
-				'[data-testid="dashboard-in-progress"]',
 				'[data-testid="dashboard-goals"]',
 				'[data-testid="dashboard-spend"]',
 				'[data-testid="progress-updates"]',
@@ -227,10 +227,10 @@ test('the page bands run metrics, summary, live agents, then the two columns', a
 	).map((el) => el.getAttribute('data-testid'));
 	expect(ordered).toEqual([
 		'dashboard-metrics',
+		'dashboard-needs-you',
+		'dashboard-work-in-flight',
 		'project-progress-summary',
 		'dashboard-active-agents',
-		'dashboard-action-items',
-		'dashboard-in-progress',
 		'dashboard-goals',
 		'dashboard-spend',
 		'progress-updates',
@@ -324,7 +324,7 @@ test('the goals card invites a first goal when the project has none', async () =
 	expect(cta.getAttribute('href')).toBe(`/projects/${ref.slug}/goals`);
 });
 
-test('the in-progress list caps its rows and offers the full list when there are more', async () => {
+test('the work list caps its outcomes and offers the full list when there are more', async () => {
 	const ref = { slug: '' };
 	const { findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -332,8 +332,7 @@ test('the in-progress list caps its rows and offers the full list when there are
 			const ws = await seedWorkspace();
 			const project = await seedProject(ws, { name: 'Busy Project' });
 			ref.slug = project.slug;
-			// Eight in-flight tasks against a cap of seven.
-			for (let i = 1; i <= 8; i++) {
+			for (let i = 0; i <= DASHBOARD_OUTCOME_LIMIT; i++) {
 				await seedTaskWithStatus(
 					project.slug,
 					ws.headers,
@@ -350,16 +349,49 @@ test('the in-progress list caps its rows and offers the full list when there are
 		params: { projectId: ref.slug },
 	});
 
-	await findByTestId('dashboard-in-progress', undefined, { timeout: 15_000 });
-	const list = document.body.querySelector('[data-testid="dashboard-in-progress"]')!;
+	const list = await findByTestId('dashboard-work-in-flight', undefined, { timeout: 15_000 });
 	await waitFor(() =>
-		expect(list.querySelectorAll('[data-testid="dashboard-task-row"]')).toHaveLength(7),
+		expect(list.querySelectorAll('[data-testid="dashboard-outcome"]')).toHaveLength(
+			DASHBOARD_OUTCOME_LIMIT,
+		),
 	);
-	const more = list.querySelector(
-		'[data-testid="dashboard-in-progress-more"]',
-	) as HTMLAnchorElement;
-	expect(more).toBeTruthy();
+	const more = await findByTestId('dashboard-work-in-flight-more');
 	expect(more.getAttribute('href')).toBe(`/projects/${ref.slug}/tasks`);
+});
+
+test('sub-tasks fold under their outcome, which counts what is blocked', async () => {
+	const ref = { slug: '', child: '' };
+	const { findByTestId, router, user } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Nested Project' });
+			ref.slug = project.slug;
+			const seed = (title: string, status: TaskStatus) =>
+				seedTaskWithStatus(project.slug, ws.headers, title, status, ws.agents[0].id);
+			const parent = await seed('Launch the site', TaskStatus.InProgress);
+			const child = await seed('Wait for the certificate', TaskStatus.Blocked);
+			ref.child = child.identifier;
+			await getTestContext().db.query(`UPDATE tasks SET parent_task_id = $1 WHERE id = $2`, [
+				parent.id,
+				child.id,
+			]);
+		},
+	});
+
+	await router.navigate({
+		to: '/projects/$projectId/dashboard',
+		params: { projectId: ref.slug },
+	});
+
+	const outcome = await findByTestId('dashboard-outcome', undefined, { timeout: 15_000 });
+	expect(outcome.textContent).toContain('Launch the site');
+	expect(outcome.textContent).toContain('1 blocked');
+	expect(outcome.textContent).toContain('2 open');
+	// The leading outcome starts open; its toggle folds the steps away.
+	expect(outcome.textContent).toContain(ref.child);
+	await user.click(outcome.querySelector('button') as HTMLButtonElement);
+	expect(outcome.textContent).not.toContain(ref.child);
 });
 
 test('the active-agents strip names who is working and links the task', async () => {
@@ -461,8 +493,8 @@ test('HQ drops the summary, goals and spend, and shows the empty HQ state', asyn
 	// The heartbeat history belongs to the summary it produces, so it goes with it.
 	expect(queryByTestId('progress-updates')).toBeNull();
 	expect(dashboard.textContent).toContain('HQ is ready');
-	// Action items, tasks and the agent strip still apply to HQ.
-	expect(queryByTestId('dashboard-action-items')).not.toBeNull();
+	// What needs the reader, tasks and the agent strip still apply to HQ.
+	expect(queryByTestId('dashboard-needs-you')).not.toBeNull();
 	expect(queryByTestId('dashboard-active-agents')).not.toBeNull();
 });
 

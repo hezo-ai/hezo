@@ -113,11 +113,6 @@ export const queryKeys = {
 		detail: (approvalId: string) => ['approvals', 'detail', approvalId],
 	},
 
-	inboxMentions: {
-		root: () => ['inbox-mentions'],
-		all: (projectKey: string, opts: KeyParam) => ['inbox-mentions', projectKey, opts],
-	},
-
 	// ---- project-scoped (keyed by project slug) ----
 	projects: {
 		all: () => ['projects'],
@@ -161,6 +156,7 @@ export const queryKeys = {
 			commentId,
 			'body',
 		],
+		taskAsks: (slug: string, taskId: string) => ['projects', slug, 'tasks', taskId, 'asks'],
 		taskAncestors: (slug: string, taskId: string | undefined) => [
 			'projects',
 			slug,
@@ -294,7 +290,8 @@ export const queryKeys = {
 		// inbox
 		inboxCount: (slug: string) => ['projects', slug, 'inbox-count'],
 		needsYou: (slug: string) => ['projects', slug, 'needs-you'],
-		inboxMentions: (slug: string) => ['projects', slug, 'inbox-mentions'],
+		askGroups: (slug: string) => ['projects', slug, 'ask-groups'],
+		askGroupsFiltered: (slug: string, opts: KeyParam) => ['projects', slug, 'ask-groups', opts],
 
 		// docs / custom prompt / skills
 		docs: (slug: string) => ['projects', slug, 'docs'],

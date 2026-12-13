@@ -339,6 +339,20 @@ that parent's `children_closed` wakeup via `wakeTaskIfChildrenClosed` — the sa
 would have cleared. The terminal-parent rule is deliberately **not** applied on the create
 path, where filing a follow-up sub-task under a closed parent remains legal.
 
+**Superseding.** `POST /projects/:projectId/tasks/:taskId/supersede` (admin only, no tool twin)
+closes a task in favour of another open one in the same project. `supersedeTask`
+(`services/task-supersede.ts`) locks both rows in id order, refuses itself, a closed end, another
+project or open sub-tasks, then in one transaction cancels the task, sets
+`tasks.superseded_by_task_id`, archives its unseen `admin_mentions` (`archiveTaskMentions`), and
+**moves every open task that waits on it to the replacement**: a plain cancel would release them
+before the work that replaces it is done. A task the replacement cannot finish before - it waits on
+that task, or that task is nested under it - is released instead of deadlocked, and the
+`superseded_by` comment names it. The replacement gets a `supersedes` comment and no wakeup. The
+link belongs to a cancelled task only: `supersededLinkSets` clears it on any other status write, so
+re-opening a task drops it. What follows a person's status change (automations, run termination,
+Coach retirement) is `runTaskStatusEffects` (`services/task-status-effects.ts`), shared with the
+REST PATCH.
+
 ### Goals & progress
 
 **Goals.** `goals` are per-project objectives the Captain tracks (`project_id NOT NULL`;
@@ -388,11 +402,15 @@ directly under Inbox in the project menu. There is no Progress route and no redi
 being top-level is also what lets the sidebar's "no goals yet" dot ride the Goals row itself: nested
 under a parent it could not, because a sub-item only renders once its parent's route is active.
 
-The dashboard reads as four bands - the metric strip, the summary, the active-agents strip, then two
-columns over the heartbeat history (`components/dashboard/`). Every metric tile is a `Link` to the
+The dashboard reads as four bands - the metric strip, what needs the admin (full width), two columns
+(work in flight, summary and active agents on the left; goals and usage on the right), then the
+heartbeat history (`components/dashboard/`). Every metric tile is a `Link` to the
 page that owns its number (inbox, agents, tasks, goals, budget); HQ drops the goals and spend tiles,
-which are also the two pages HQ's sidebar hides, so no tile points at a page a project lacks. Its two capped lists are sized against
-each other by `DASHBOARD_IN_PROGRESS_LIMIT` (7) and `DASHBOARD_GOAL_SLOTS` (4) in `@hezo/shared`, so
+which are also the two pages HQ's sidebar hides, so no tile points at a page a project lacks. **Work in flight lists outcomes, not tasks**: `groupIntoOutcomes` (`lib/outcomes.ts`) nests the
+in-progress and blocked tasks under their topmost listed task, and each outcome carries its own open,
+blocked and unseen-ask counts. A task whose parent is not in the list names that parent and claims
+nothing about its status, because the parent may only be in the backlog. Its two capped lists are sized
+against each other by `DASHBOARD_OUTCOME_LIMIT` (6) and `DASHBOARD_GOAL_SLOTS` (4) in `@hezo/shared`, so
 the columns bottom out level; the goals card ranks by `sortGoalsByTriage` (worst health first) since
 a capped list should spend its slots on what needs a decision. The active-agents strip keeps its
 height when idle, because agents run in bursts and a collapsing band would shift the page every time
@@ -1365,8 +1383,8 @@ approval), `invites`, `admin_mentions` (board inbox — one row per recipient fo
 active `@admin` text comment; recipients are the task team's `role='admin'` member_users
 plus **all superusers** — CEO-created teams have no human members, so the superuser leg is
 what guarantees delivery — author excluded, deduped by `(comment_id, user_id)`; `read_at`
-marks an item read, set by the inbox card, a mark-all, or when the recipient scrolls the
-comment into view in its task thread),
+marks an item seen, set by a mark-all or once the line that asks has been on screen in its
+task thread - opening an inbox card sets nothing),
 `instance_user_roles`, `notification_preferences`. `plugins`/`plugin_state`/`plugin_jobs`
 are scaffolding for a future plugin runtime — present but not yet exercised.
 
@@ -5600,6 +5618,13 @@ for phrasings no detector recognises. It brings the agent-facing write path to p
 composer, which has always shown human authors a live "Wake:" preview. `SHARED_INSTRUCTIONS` tells
 agents to check it after any comment that hands work over.
 
+**An active `@admin` raises an inbox row only when it asks for something.** `findAdminAsk`
+(`lib/mentions.ts`) judges each mention by what surrounds it, and skips two shapes: the object of a
+negated act of contacting ("did not re-ping @admin") in a sentence that asks nothing else, and a
+mention named as a noun ("the @admin mention in TASK-7"). Only verbs of contacting count, so "cannot
+ship without @admin approval" still asks. One live ask in a comment is enough. A skipped `@admin` is listed under
+`named_not_woken` with a warning, so an agent that did mean to ask can see it and ask again.
+
 **Comment-write mention advisories.** Upstream of the net, `create_comment` / `update_comment`
 run a set of best-effort, non-blocking checks over the posted markdown and return their findings
 to the agent in a `warning` field on the already-persisted result. They **never rewrite the
@@ -5625,6 +5650,14 @@ position), and a SHA counts only right after a word that names it (`commit`, `SH
 `merge`) - without that gate every container id and file hash would warn. It runs on both comment
 writes, and through `withReferenceWarnings` (together with the backticked-entity check) on
 `create_task`, `create_tasks`, `update_task` and `update_goal_progress`.
+
+**Task-quality advisory.** `create_task`, `create_tasks` (per item) and `update_task` return advice in
+the same `warning` field when an agent writes a task that is hard to pick up. The text rules are
+`lintTask` (`@hezo/shared`, `tasks/lint.ts`): no description, a title too long to scan, or one that
+names an action and nothing it acts on. The rules that need the board are in
+`services/task-lint.ts`: a title naming a task that really exists, a title already open beside it, and
+a sub-task that waits on a task above it, which can never start. `add_task_blocker` reports that last
+one to any caller. An update is judged only on the fields it changed. Nothing here refuses a write.
 
 `detectPassiveTeammateAsks` gates its forms differently, because they differ in
 how ambiguous they are. A **leading-line** `@@slug — …` (including one behind a routing label,
@@ -7117,10 +7150,10 @@ Every UI change must work at all three, and its browser test must verify mobile
 `/projects/:slug/dashboard`, which is also the project sidebar's title link. It is the
 project's only status surface - the Progress page it absorbed no longer exists. Each band
 loads from the endpoint that already serves it - budget status + daily costs,
-in-progress/review tasks, progress summary, goals, agents (for the active-agents strip and
+the needs-you groups, in-flight tasks, progress summary, goals, agents (for the active-agents strip and
 the roster count) - so the page adds no aggregate route of its own, and the metric strip is
 a second projection of those same queries rather than a sixth request. The order is fixed:
-metrics, summary, active agents, then the two columns (action items over in-progress work;
+metrics, what needs the admin, then the two columns (work in flight, summary and active agents;
 goals over spend), then the heartbeat history. HQ (`is_internal`) omits the summary, goals,
 spend and heartbeat history. Query keys use the route-param slug; WebSocket invalidation
 covers the tables that feed each band.
@@ -7136,14 +7169,29 @@ ordinary case rather than a fault. The one container state worth an operator's a
 a pool member the pool has given up on - reaches every project page through
 `ContainerStatusBanner`, which reads `failed_container_count` via `useContainerHealth`.
 
-Action items come from `GET /api/projects/:projectId/inbox/needs-you` (`routes/inbox.ts`),
-which returns pending approvals + unread `admin_mentions` rows and an `action_count`. That
-set is deliberately **the project inbox's unread set, exactly**: the widget is headed by an
-"Open inbox" link, so it may not carry a row the inbox cannot render, and reading a row in
-the inbox drops it from the dashboard while the inbox keeps it under Read. The global
-home's "Needs you" section reads the same two cross-project endpoints the global inbox
-does, for the same reason. `test/inbox-parity.test.ts` and
+**The inbox shows one card per task.** `listAskGroups` (`services/ask-groups.ts`) groups and counts
+`admin_mentions` in SQL, so a card's counts hold however many asks its task carries, and it serves
+both `GET .../inbox/ask-groups?archived=` and `GET .../inbox/needs-you`. A group counts every ask in
+its view (`unread_count`, `total_count`) and carries one whole ask: the newest unseen one, or the
+newest of all once everything is seen. A card opens the oldest unseen ask. `buildAskLine` shows the
+sentence that asks, and falls back to the start of the summary. `/inbox/count`, the badge, counts
+cards (tasks with an unseen ask, plus pending approvals), not asks.
+
+`needs-you` returns the ask groups and pending approvals, both capped, and the true `card_count`,
+`task_count` and `ask_count`. That set is deliberately **the project inbox's unread set, exactly**:
+the widget is headed by an "Open inbox" link, so it may not carry a card the inbox cannot render, and
+viewing an ask drops it from the dashboard while the inbox keeps it under Read. The global home's
+"Needs you" section and the task list's banner read the same groups, for the same reason.
+`test/inbox-parity.test.ts` and
 `packages/web/test/dashboard-inbox-parity.test.tsx` hold both dashboards to their inboxes.
+
+**Seen means the question was on screen.** The task thread marks an ask read when the line holding the
+active `@admin` link (`data-admin-ask`) has been at least half visible for a moment in a visible tab
+(`hooks/use-seen-on-view.ts`); a comment with no such line, such as a credential request, is judged
+whole. Opening a card, or a fast scroll past the comment, marks nothing. This observer is separate
+from the one that loads comment bodies. `GET .../tasks/:taskId/asks` lists the task's unseen asks,
+oldest first, and `useTaskAskMarkers` numbers them once per visit, so viewing the first never renumbers
+the second and the space a marker held stays put.
 
 **An `admin_mentions` row is an inbox row, not only an `@admin` mention.** `fireAdminMention`
 raises one per admin (team admin member_users ∪ all superusers) for any comment that needs a
@@ -7161,8 +7209,8 @@ plain text on all three surfaces, so a stripped body is the only form that reads
 rather than source. `buildHighlightedSnippet` (search results) normalises through the same
 function, so one strip serves every preview line in the product.
 
-**Inbox ordering is a view concern, and its comparator is total.** Approvals and mentions
-arrive from two endpoints, each already `created_at DESC`, and are merged in the browser
+**Inbox ordering is a view concern, and its comparator is total.** Approvals and ask groups
+arrive from two endpoints and are merged in the browser
 (`components/inbox-view.tsx`) - so the order the user sees is decided client-side and
 nothing about it reaches SQL. `compareInboxRowsForSort` (`web/src/lib/inbox-sort.ts`) is
 the single home for it: newest or oldest by `created_at`, then **the row key**
@@ -7195,7 +7243,7 @@ Because it is server-side it reaches every consumer at once - the pinned In-prog
 section, the infinitely-paged Backlog (where a client-side sort could only reorder pages
 already fetched), and the dashboard's in-progress widget. Only the first leg of tier 2 is
 per-user, so an agent or API key sees the tier driven by unanswered asks alone, the same
-way `has_unread_admin_mention` already reads false for them. Two deliberate exclusions:
+way `unread_ask_count` already reads zero for them. Two deliberate exclusions:
 under the default `work_order` sort the web "Done" section re-sorts terminal rows by
 `updated_at` client-side, overriding the tiers (any other sort keeps the server order, so
 a column sort reads the same in all three sections); and MCP `list_tasks` keeps its keyset

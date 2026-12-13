@@ -36,16 +36,19 @@ const PENDING_ASK_CONTENT_TYPE_LIST = PENDING_ASK_CONTENT_TYPES.map(
 ).join(', ');
 
 /**
- * EXISTS for an unread admin-inbox row on the task, scoped to one admin user.
- * `adminUserIdx` is the placeholder holding that user's id; a non-admin caller
- * passes NULL there and the predicate matches nothing.
+ * The task's admin-inbox rows one admin has not viewed. `adminUserIdx` is the
+ * placeholder holding that user's id; a non-admin caller passes NULL there and
+ * the predicate matches nothing.
  */
-export function adminUnreadMentionExistsSql(alias: string, adminUserIdx: number): string {
-	return `EXISTS (
-    SELECT 1 FROM admin_mentions bm
+function unreadAsksFromSql(alias: string, adminUserIdx: number): string {
+	return `FROM admin_mentions bm
     WHERE bm.task_id = ${alias}.id AND bm.user_id = $${adminUserIdx}
-      AND bm.read_at IS NULL AND bm.archived_at IS NULL
-  )`;
+      AND bm.read_at IS NULL AND bm.archived_at IS NULL`;
+}
+
+/** How many asks on the task the admin has not viewed. */
+export function unreadAskCountSql(alias: string, adminUserIdx: number): string {
+	return `(SELECT count(*)::int ${unreadAsksFromSql(alias, adminUserIdx)})`;
 }
 
 /**
@@ -78,12 +81,12 @@ export function outstandingAdminAskExistsSql(commentAlias: string): string {
  * a task on a human without raising an inbox row at all).
  *
  * Only the first leg is per-user, so a non-admin caller sees this driven by
- * unanswered asks alone - the same way `has_unread_admin_mention` already reads
- * false for them.
+ * unanswered asks alone - the same way `unread_ask_count` already reads
+ * zero for them.
  */
 export function adminActionPendingSql(alias: string, adminUserIdx: number): string {
 	return `(
-    ${adminUnreadMentionExistsSql(alias, adminUserIdx)}
+    EXISTS (SELECT 1 ${unreadAsksFromSql(alias, adminUserIdx)})
     OR EXISTS (
       SELECT 1 FROM task_comments ask
       WHERE ask.task_id = ${alias}.id

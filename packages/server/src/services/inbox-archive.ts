@@ -28,3 +28,17 @@ export async function archiveOldInboxItems(db: Db, retentionDays: number): Promi
 
 	return mentions.rows.length + approvals.rows.length;
 }
+
+/**
+ * Archive every ask on a task that its reader has not seen. For a task whose
+ * questions no longer need an answer. Returns the number archived.
+ */
+export async function archiveTaskMentions(db: Db, taskId: string): Promise<number> {
+	const archived = await db.query<{ id: string }>(
+		`UPDATE admin_mentions SET archived_at = now()
+		 WHERE task_id = $1 AND read_at IS NULL AND archived_at IS NULL
+		 RETURNING id`,
+		[taskId],
+	);
+	return archived.rows.length;
+}

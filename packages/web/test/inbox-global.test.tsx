@@ -75,7 +75,7 @@ test('global inbox lists mentions from any team and matches the header badge', a
 	});
 
 	// The list renders the mention card seeded into Team B.
-	await waitFor(async () => expect((await findAllByTestId('mention-card')).length).toBe(1), {
+	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(1), {
 		timeout: 10_000,
 	});
 

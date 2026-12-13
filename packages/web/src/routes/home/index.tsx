@@ -1,101 +1,60 @@
-import { type AdminMentionItem, ApprovalStatus, ApprovalType } from '@hezo/shared';
+import { type AdminAskGroup, ApprovalStatus } from '@hezo/shared';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { CeoLandingChat } from '../../components/chat/ceo-landing';
 import { CreateProjectWithTeamDialog } from '../../components/create-project-with-team-dialog';
+import { ApprovalRow, AskGroupRow } from '../../components/needs-you-rows';
 import { Avatar, getInitials } from '../../components/ui/avatar';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import { RelativeTime } from '../../components/ui/relative-time';
-import { useAllAdminMentions } from '../../hooks/use-admin-mentions';
 import { type Approval, useAllApprovals } from '../../hooks/use-approvals';
+import { useAskGroups } from '../../hooks/use-ask-groups';
 import { useLandingPreference } from '../../hooks/use-landing-preference';
 import { type ProjectWithTeam, useAllVisibleProjects } from '../../hooks/use-projects';
-import { agentAvatarUrl } from '../../lib/agent-avatar';
 import { useI18n } from '../../lib/i18n';
-import {
-	AGENT_ERROR_ROW,
-	inboxRowKind,
-	inboxRowLead,
-	inboxRowSnippet,
-	isAgentErrorApproval,
-} from '../../lib/inbox-row-kind';
-
-/** A short, human phrase for an approval that needs the admin. */
-function approvalText(a: Approval): string {
-	const who = a.requested_by_name ?? 'An agent';
-	switch (a.type) {
-		case ApprovalType.DesignatedRepoRequest:
-			return `${who} needs GitHub access to set up the repo`;
-		case ApprovalType.PlanReview:
-			return `${who} drafted a plan to review`;
-		case ApprovalType.Hire:
-			return `${who} wants to hire an agent`;
-		case ApprovalType.DeployProduction:
-			return `${who} wants to deploy to production`;
-		case ApprovalType.SkillProposal:
-			return `${who} proposed a reusable skill`;
-		case ApprovalType.Strategy:
-			return `${who} needs a strategy decision`;
-		case ApprovalType.ProjectCreation:
-			return `${who} proposed a new project`;
-		default:
-			return `${who} needs your approval`;
-	}
-}
-
-function approvalActionLabel(type: string): string {
-	if (type === ApprovalType.DesignatedRepoRequest) return 'Set up';
-	if (type === ApprovalType.PlanReview) return 'Open plan';
-	if (type === ApprovalType.SkillProposal) return 'Review';
-	return 'Open';
-}
-
-type NeedsYouRow =
-	| { kind: 'action'; id: string; createdAt: string; approval: Approval }
-	| { kind: 'mention'; id: string; createdAt: string; mention: AdminMentionItem };
 
 const NEEDS_YOU_PREVIEW = 5;
+const ROW_TEST_ID = 'home-needs-you-row';
 
-function NeedsYouSection({ projectSlugs }: { projectSlugs: string[] }) {
-	const { data: approvals } = useAllApprovals(projectSlugs);
-	const { data: mentions } = useAllAdminMentions(projectSlugs);
+/** The project an approval belongs to: never its team, whose slug is a different string. */
+function approvalProjectSlug(approval: Approval): string | null {
+	return approval.payload_task_project_slug ?? approval.payload_project_slug;
+}
 
-	const pending = (approvals ?? []).filter((a) => a.status === ApprovalStatus.Pending);
-	const unread = (mentions ?? []).filter((m) => !m.read_at);
-
-	const rows: NeedsYouRow[] = [
-		...pending.map((a) => ({
-			kind: 'action' as const,
-			id: a.id,
-			createdAt: a.created_at,
-			approval: a,
+function NeedsYouSection({ asks, approvals }: { asks: AdminAskGroup[]; approvals: Approval[] }) {
+	const { t } = useI18n();
+	const rows = [
+		...asks.map((group) => ({
+			at: group.latest.created_at,
+			row: <AskGroupRow key={group.task_id} group={group} showProject testId={ROW_TEST_ID} />,
 		})),
-		...unread.map((m) => ({
-			kind: 'mention' as const,
-			id: m.id,
-			createdAt: m.created_at,
-			mention: m,
+		...approvals.map((approval) => ({
+			at: approval.created_at,
+			row: (
+				<ApprovalRow
+					key={approval.id}
+					approval={approval}
+					projectSlug={approvalProjectSlug(approval)}
+					showProject
+					testId={ROW_TEST_ID}
+				/>
+			),
 		})),
-	].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+	].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 
 	if (rows.length === 0) return null;
-	const shown = rows.slice(0, NEEDS_YOU_PREVIEW);
-	const more = rows.length - shown.length;
+	const more = rows.length - NEEDS_YOU_PREVIEW;
 
 	return (
 		<section className="mb-6" data-testid="home-needs-you">
-			<h2 className="text-eyebrow mb-2">Needs you · {rows.length}</h2>
+			<h2 className="text-eyebrow mb-2">
+				{t('dashboard.metric.needsYou')} · {rows.length}
+			</h2>
 			<Card className="divide-y divide-border p-0">
-				{shown.map((row) =>
-					row.kind === 'action' ? (
-						<NeedsYouAction key={`a-${row.id}`} approval={row.approval} />
-					) : (
-						<NeedsYouMention key={`m-${row.id}`} mention={row.mention} />
-					),
-				)}
+				{rows.slice(0, NEEDS_YOU_PREVIEW).map((r) => r.row)}
 			</Card>
 			{more > 0 && (
 				<div className="mt-2 text-center">
@@ -104,167 +63,11 @@ function NeedsYouSection({ projectSlugs }: { projectSlugs: string[] }) {
 						className="text-[12px] text-info-soft-fg hover:underline"
 						data-testid="home-needs-you-more"
 					>
-						Show {more} more
+						{t('needsYou.more', { count: more })}
 					</Link>
 				</div>
 			)}
 		</section>
-	);
-}
-
-const ACTION_LINK_CLASS =
-	'shrink-0 rounded-md border border-border px-2 py-1 text-[12px] text-text-1 hover:bg-surface-2';
-
-function NeedsYouRowShell({
-	tag,
-	tagColor,
-	avatar,
-	children,
-	project,
-	createdAt,
-	actionLink,
-}: {
-	tag: string;
-	tagColor: 'accent' | 'info' | 'warning';
-	/**
-	 * The actor behind the row, shown just before the text (which leads with their
-	 * name). Rows with no identifiable actor pass nothing and get a same-width
-	 * spacer instead, so the list stays aligned — synthesising initials from the
-	 * "An agent" fallback label would show a misleading badge.
-	 */
-	avatar?: ReactNode;
-	children: ReactNode;
-	project: string | null;
-	createdAt: string;
-	actionLink: ReactNode;
-}) {
-	return (
-		<div className="flex items-center gap-2 px-3 py-2.5 sm:gap-3" data-testid="home-needs-you-row">
-			<Badge color={tagColor} mono className="shrink-0">
-				{tag}
-			</Badge>
-			{avatar ?? <span aria-hidden className="w-[26px] shrink-0" />}
-			<span className="min-w-0 flex-1 truncate text-[13px] text-text-1">{children}</span>
-			<span className="shrink-0 font-mono text-[11px] text-text-3">
-				{project ? `${project} · ` : ''}
-				<RelativeTime iso={createdAt} compact />
-			</span>
-			{actionLink}
-		</div>
-	);
-}
-
-function NeedsYouAction({ approval }: { approval: Approval }) {
-	const { t } = useI18n();
-	// A run-failure notice is a `strategy` row, so the type alone would call it a
-	// strategy decision - and send the reader to the inbox they are already
-	// looking at, rather than to the run that stopped.
-	const notice = isAgentErrorApproval(approval);
-	const taskId = approval.payload_task_identifier;
-	// Never `team_slug`: a route param resolves against `projects.slug`.
-	const projectSlug = approval.payload_task_project_slug ?? approval.payload_project_slug;
-	return (
-		<NeedsYouRowShell
-			tag="action"
-			tagColor="accent"
-			avatar={
-				approval.requested_by_name ? (
-					<Avatar
-						size="sm"
-						initials={getInitials(approval.requested_by_name)}
-						imageUrl={
-							approval.requested_by_icon_url ??
-							agentAvatarUrl({
-								slug: approval.requested_by_slug,
-								avatar_spec: approval.requested_by_avatar_spec,
-							})
-						}
-					/>
-				) : undefined
-			}
-			project={projectSlug}
-			createdAt={approval.created_at}
-			actionLink={
-				projectSlug ? (
-					notice && taskId ? (
-						<Link
-							to="/projects/$projectId/tasks/$taskId"
-							params={{ projectId: projectSlug, taskId: taskId.toLowerCase() }}
-							{...(approval.payload_run_comment_public_id
-								? { hash: `comment-${approval.payload_run_comment_public_id}` }
-								: {})}
-							className={ACTION_LINK_CLASS}
-						>
-							{approvalActionLabel(approval.type)}
-						</Link>
-					) : (
-						<Link
-							to="/projects/$projectId/inbox"
-							params={{ projectId: projectSlug }}
-							className={ACTION_LINK_CLASS}
-						>
-							{approvalActionLabel(approval.type)}
-						</Link>
-					)
-				) : null
-			}
-		>
-			{notice
-				? t(AGENT_ERROR_ROW.text, { who: approval.requested_by_name ?? 'An agent' })
-				: approvalText(approval)}
-		</NeedsYouRowShell>
-	);
-}
-
-function NeedsYouMention({ mention }: { mention: AdminMentionItem }) {
-	const i18n = useI18n();
-	const kind = inboxRowKind(mention.content_type);
-	const lead = inboxRowLead(mention);
-	const snippet = inboxRowSnippet(mention, i18n);
-	return (
-		<NeedsYouRowShell
-			tag={kind.tag}
-			tagColor={kind.tagColor}
-			avatar={
-				<Avatar
-					size="sm"
-					initials={getInitials(mention.author_display_name)}
-					imageUrl={
-						mention.author_icon_url ??
-						agentAvatarUrl({ slug: mention.author_slug, avatar_spec: mention.author_avatar_spec })
-					}
-				/>
-			}
-			project={mention.project_slug}
-			createdAt={mention.created_at}
-			actionLink={
-				<Link
-					to="/projects/$projectId/tasks/$taskId"
-					params={{
-						projectId: mention.project_slug,
-						taskId: mention.task_identifier.toLowerCase(),
-					}}
-					hash={`comment-${mention.comment_public_id}`}
-					className={ACTION_LINK_CLASS}
-				>
-					{kind.actionLabel}
-				</Link>
-			}
-		>
-			{lead ? (
-				<>
-					<span className="font-medium">
-						{mention.task_identifier}: {lead}
-					</span>{' '}
-					{snippet}
-				</>
-			) : (
-				<>
-					<span className="font-medium">@{mention.author_slug ?? mention.author_display_name}</span>{' '}
-					{snippet}
-				</>
-			)}
-		</NeedsYouRowShell>
 	);
 }
 
@@ -402,23 +205,16 @@ function HomePage() {
 	const { preference: landingPreference, loaded: landingLoaded } = useLandingPreference();
 
 	const projectSlugs = projects.map((p) => p.slug);
-	const { data: approvals } = useAllApprovals(projectSlugs);
-	const { data: mentions } = useAllAdminMentions(projectSlugs);
+	const { data: allApprovals } = useAllApprovals(projectSlugs);
+	const { data: askGroups } = useAskGroups(projectSlugs);
+	const approvals = (allApprovals ?? []).filter((a) => a.status === ApprovalStatus.Pending);
+	const asks = askGroups.filter((g) => g.unread_count > 0);
 
-	// Per-project "needs you" tally (pending approvals + unread mentions), used to
-	// rank projects into Active vs Other and to badge the cards.
+	// Inbox cards waiting per project, used to rank projects into Active vs Other
+	// and to badge them.
 	const needsYouBySlug = new Map<string, number>();
-	for (const a of approvals ?? []) {
-		if (a.status === ApprovalStatus.Pending && a.payload_project_slug) {
-			needsYouBySlug.set(
-				a.payload_project_slug,
-				(needsYouBySlug.get(a.payload_project_slug) ?? 0) + 1,
-			);
-		}
-	}
-	for (const m of mentions ?? []) {
-		if (!m.read_at)
-			needsYouBySlug.set(m.project_slug, (needsYouBySlug.get(m.project_slug) ?? 0) + 1);
+	for (const slug of [...approvals.map(approvalProjectSlug), ...asks.map((g) => g.project_slug)]) {
+		if (slug) needsYouBySlug.set(slug, (needsYouBySlug.get(slug) ?? 0) + 1);
 	}
 
 	if (projectsLoading) {
@@ -449,7 +245,7 @@ function HomePage() {
 
 			{hasProject && !chatLanding && (
 				<>
-					<NeedsYouSection projectSlugs={projectSlugs} />
+					<NeedsYouSection asks={asks} approvals={approvals} />
 					{projectsLoading ? (
 						<div
 							className="text-text-2 text-[13px] py-8 text-center"

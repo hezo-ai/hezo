@@ -1,5 +1,6 @@
-import { waitFor } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { queryClient } from '../src/lib/query-client';
 import { getTestContext, renderApp } from './helpers/render';
 import {
 	type SeededProject,
@@ -20,7 +21,7 @@ async function seedAgentAdminMention(
 	workspace: SeededWorkspace,
 	task: SeededTask,
 	text: string,
-): Promise<{ commentId: string; mentionId: string; userId: string }> {
+): Promise<{ commentId: string; commentPublicId: string; mentionId: string; userId: string }> {
 	const { db } = getTestContext();
 
 	const architect = workspace.agents.find((a) => a.slug === 'architect');
@@ -36,10 +37,10 @@ async function seedAgentAdminMention(
 	const userId = userRow.rows[0]?.user_id;
 	if (!userId) throw new Error('seedAgentAdminMention: no admin on team');
 
-	const commentRow = await db.query<{ id: string }>(
+	const commentRow = await db.query<{ id: string; public_id: string }>(
 		`INSERT INTO task_comments (task_id, author_member_id, content_type, content)
 		 VALUES ($1, $2, 'text'::comment_content_type, $3::jsonb)
-		 RETURNING id`,
+		 RETURNING id, public_id`,
 		[task.id, architect.id, JSON.stringify({ text })],
 	);
 	const commentId = commentRow.rows[0].id;
@@ -51,7 +52,21 @@ async function seedAgentAdminMention(
 		[workspace.team.id, task.id, commentId, userId],
 	);
 
-	return { commentId, mentionId: mentionRow.rows[0].id, userId };
+	return {
+		commentId,
+		commentPublicId: commentRow.rows[0].public_id,
+		mentionId: mentionRow.rows[0].id,
+		userId,
+	};
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+/** A hidden tab: nothing is being read, so an ask stays unseen however long it sits on the page. */
+function hideTab() {
+	return vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
 }
 
 async function readAtFor(mentionId: string): Promise<string | null> {
@@ -140,4 +155,95 @@ test('viewing one task does not mark another task’s pending notification read'
 
 	// The other task's notification — its comment was never rendered — stays unread.
 	expect(await readAtFor(ctx!.otherMentionId)).toBeNull();
+});
+
+test('each ask carries a numbered marker, a place in the side list, and a stop on "Next"', async () => {
+	let ctx: { projectSlug: string; taskIdentifier: string; asks: string[]; mentionIds: string[] };
+	const { findAllByTestId, findByTestId, queryByTestId, router, user } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project: SeededProject = await seedProject(ws, { name: 'Demo' });
+			const task = await seedTask(ws, project, { title: 'Two asks' });
+			const first = await seedAgentAdminMention(ws, task, '@admin which region?');
+			const second = await seedAgentAdminMention(ws, task, '@admin which plan?');
+			ctx = {
+				projectSlug: project.slug,
+				taskIdentifier: task.identifier,
+				asks: [first.commentPublicId, second.commentPublicId],
+				mentionIds: [first.mentionId, second.mentionId],
+			};
+		},
+	});
+	const tab = hideTab();
+
+	await router.navigate({
+		to: '/projects/$projectId/tasks/$taskId',
+		params: { projectId: ctx!.projectSlug, taskId: ctx!.taskIdentifier.toLowerCase() },
+	});
+
+	const markers = await findAllByTestId('ask-marker', undefined, { timeout: 10_000 });
+	expect(markers.map((m) => m.textContent)).toEqual(['1', '2']);
+	expect(markers[0].getAttribute('aria-label')).toBe('Ask 1 of 2, needs you');
+	const items = await findAllByTestId('task-asks-item');
+	expect(items).toHaveLength(2);
+	expect(items[0].textContent).toContain('Which region?');
+
+	const highlighted = () =>
+		document.querySelector('[data-comment-highlighted="true"]')?.id.replace('comment-', '');
+	const next = await findByTestId('ask-next');
+	expect(next.textContent).toContain('2 asks');
+	// In order, then round to the first again.
+	for (const expected of [ctx!.asks[0], ctx!.asks[1], ctx!.asks[0]]) {
+		await user.click(next);
+		await waitFor(() => expect(highlighted()).toBe(expected));
+	}
+
+	// Back in view, both are read: the markers go, and so do the chip and the list.
+	// The strip beside each comment stays, so the text does not move.
+	tab.mockRestore();
+	fireEvent(document, new Event('visibilitychange'));
+	await waitFor(() => expect(queryByTestId('ask-next')).toBeNull(), { timeout: 10_000 });
+	expect(queryByTestId('task-asks')).toBeNull();
+	const rows = await findAllByTestId('ask-row');
+	expect(rows.map((r) => r.getAttribute('data-ask-seen'))).toEqual(['true', 'true']);
+	await waitFor(async () => {
+		for (const id of ctx!.mentionIds) expect(await readAtFor(id)).not.toBeNull();
+	});
+});
+
+test('an ask seen elsewhere clears its marker and leaves the other numbers alone', async () => {
+	let ctx: { projectSlug: string; taskIdentifier: string; firstMentionId: string };
+	const { findAllByTestId, findByTestId, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project: SeededProject = await seedProject(ws, { name: 'Demo' });
+			const task = await seedTask(ws, project, { title: 'Two asks' });
+			const first = await seedAgentAdminMention(ws, task, '@admin which region?');
+			await seedAgentAdminMention(ws, task, '@admin which plan?');
+			ctx = {
+				projectSlug: project.slug,
+				taskIdentifier: task.identifier,
+				firstMentionId: first.mentionId,
+			};
+		},
+	});
+	hideTab();
+
+	await router.navigate({
+		to: '/projects/$projectId/tasks/$taskId',
+		params: { projectId: ctx!.projectSlug, taskId: ctx!.taskIdentifier.toLowerCase() },
+	});
+	expect(await findAllByTestId('ask-marker', undefined, { timeout: 10_000 })).toHaveLength(2);
+
+	await getTestContext().db.query('UPDATE admin_mentions SET read_at = now() WHERE id = $1', [
+		ctx!.firstMentionId,
+	]);
+	await queryClient.invalidateQueries();
+
+	await waitFor(async () => expect(await findAllByTestId('task-asks-item')).toHaveLength(1));
+	expect((await findByTestId('task-asks-item')).textContent).toContain('2');
+	const rows = await findAllByTestId('ask-row');
+	expect(rows.map((r) => r.getAttribute('data-ask-seen'))).toEqual(['true', 'false']);
 });

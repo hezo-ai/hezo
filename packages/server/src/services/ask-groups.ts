@@ -1,0 +1,342 @@
+import {
+	type AdminAskGroup,
+	type AdminMentionItem,
+	CommentContentType,
+	markdownToPreviewText,
+	splitSummaryDetails,
+	summaryPreviewLine,
+} from '@hezo/shared';
+import type { MasterKeyManager } from '../crypto/master-key';
+import type { Db } from '../db/database';
+import { agentDisplayNameSql } from '../lib/agent-identity';
+import { signAuthorIconUrl } from '../lib/entity-icon-urls';
+import { findAdminAsk } from '../lib/mentions';
+
+const SNIPPET_MAX_LEN = 180;
+/**
+ * Chars of the body the Markdown strip runs over. A comment body has no ceiling
+ * and a listing renders many, so the scan is bounded - far above
+ * `SNIPPET_MAX_LEN`, so a cut can never strand syntax inside the kept window.
+ */
+const SNIPPET_SCAN_LIMIT = 4000;
+
+/** Cards one inbox read returns. Unread groups sort first, so the cut falls on read ones. */
+const ASK_GROUP_LIMIT = 200;
+/** Asks the open task lists. Past this many, the oldest are the ones shown. */
+const TASK_ASK_LIMIT = 100;
+
+/**
+ * The one line of prose an inbox row shows. Comment bodies are Markdown, so the
+ * syntax is stripped: a row is a preview, not a source view, and `**bold**` read
+ * literally is what the reader would otherwise see. Only the summary is shown,
+ * never the collapsed technical details. A comment kind that carries
+ * no `text` still has to read as something: a credential request's human-facing
+ * `instructions` is that comment's whole point, so it stands in.
+ */
+function buildSnippet(content: unknown): string {
+	if (!content || typeof content !== 'object') return '';
+	const fields = content as Record<string, unknown>;
+	const body = typeof fields.text === 'string' ? fields.text : fields.instructions;
+	if (typeof body !== 'string') return '';
+	return summaryPreviewLine(body.slice(0, SNIPPET_SCAN_LIMIT), SNIPPET_MAX_LEN);
+}
+
+// What sits between the mention that opens an ask and the ask itself: the
+// separator, and the courtesy word that adds nothing on a one-line row.
+const ASK_LEAD_RE = /^(?:\*\*|__)?[\s,:;.!–—-]*(?:please\s+)?/i;
+
+/**
+ * The line that says what a comment wants from the admin, rather than how the
+ * comment opens: the sentence holding the ask, without the `@admin` that leads
+ * it. A sentence that only introduces what follows ("@admin please confirm:")
+ * runs on into the rest of the summary. A comment with no such sentence - a
+ * credential request, a system notice, an ask down in the collapsed details -
+ * falls back to its opening line.
+ */
+export function buildAskLine(content: unknown): string {
+	const text = (content as { text?: unknown } | null)?.text;
+	if (typeof text !== 'string') return buildSnippet(content);
+	const summary = splitSummaryDetails(text).summary;
+	const ask = findAdminAsk(summary);
+	if (!ask) return buildSnippet(content);
+
+	const opens = !/\w/.test(summary.slice(ask.sentence.start, ask.mention.start));
+	const start = opens ? ask.mention.end : ask.sentence.start;
+	const trim = (from: string) => (opens ? from.replace(ASK_LEAD_RE, '') : from);
+	const sentence = trim(summary.slice(start, ask.sentence.end)).trim();
+	const standsAlone = /\w/.test(sentence) && !/:\W*$/.test(sentence);
+	const line = standsAlone ? sentence : trim(summary.slice(start));
+
+	const snippet = markdownToPreviewText(line.slice(0, SNIPPET_SCAN_LIMIT));
+	if (!snippet) return buildSnippet(content);
+	const cased = opens ? snippet.charAt(0).toUpperCase() + snippet.slice(1) : snippet;
+	return cased.length <= SNIPPET_MAX_LEN
+		? cased
+		: `${cased.slice(0, SNIPPET_MAX_LEN - 1).trimEnd()}…`;
+}
+
+/**
+ * Who a row names as its author. A system notice has no author member, and a
+ * person reading "Admin asked you" about a notice Hezo raised would look for a
+ * colleague who never wrote it.
+ */
+function mentionAuthorName(row: {
+	content_type: string;
+	author_display_name: string | null;
+}): string {
+	if (row.author_display_name) return row.author_display_name;
+	return row.content_type === CommentContentType.System ? 'Hezo' : 'Admin';
+}
+
+/**
+ * The fields a notice's one-line reading needs, named rather than filtered: a row
+ * on a list endpoint is bounded in width, so a payload that later gains a list or
+ * a long string cannot start riding every inbox row. Anything not named here is
+ * read from the comment itself, on the task.
+ */
+const NOTICE_SNIPPET_FIELDS = [
+	'kind',
+	'rounds',
+	'tokens',
+	'ceiling',
+	'agent_slug',
+	'agent_slugs',
+	'scope',
+	'period',
+	'used_tokens',
+	'limit_tokens',
+	'tokens_per_cent',
+	'basis',
+] as const;
+
+/**
+ * A system notice's fields, for the row to read in the viewer's language through
+ * the thread's own catalog sentences. The English `text` stays the snippet, which
+ * is what a reader gets for a notice this does not cover.
+ */
+function noticeFields(contentType: string, content: unknown): Record<string, unknown> | null {
+	if (contentType !== CommentContentType.System) return null;
+	if (!content || typeof content !== 'object') return null;
+	const source = content as Record<string, unknown>;
+	const fields: Record<string, unknown> = {};
+	for (const name of NOTICE_SNIPPET_FIELDS) {
+		if (source[name] !== undefined) fields[name] = source[name];
+	}
+	return fields;
+}
+
+/** The secret being asked for, on a credential-request row only. */
+function credentialName(contentType: string, content: unknown): string | null {
+	if (contentType !== CommentContentType.CredentialRequest) return null;
+	if (!content || typeof content !== 'object') return null;
+	const name = (content as Record<string, unknown>).name;
+	return typeof name === 'string' && name ? name : null;
+}
+
+interface AskRow {
+	id: string;
+	team_id: string;
+	team_slug: string;
+	task_id: string;
+	task_identifier: string;
+	task_title: string;
+	project_slug: string;
+	comment_id: string;
+	comment_public_id: string;
+	content_type: CommentContentType;
+	content: unknown;
+	author_member_id: string | null;
+	author_user_id: string | null;
+	author_user_icon_updated_at: string | null;
+	author_avatar_spec: unknown;
+	author_display_name: string | null;
+	author_slug: string | null;
+	created_at: string;
+	read_at: string | null;
+}
+
+/** One ask with its task, comment and author. Expects the mention aliased `am`. */
+const ASK_COLUMNS = `am.id, am.team_id, t.slug AS team_slug,
+	am.task_id, i.identifier AS task_identifier, i.title AS task_title,
+	p.slug AS project_slug,
+	am.comment_id, tc.public_id AS comment_public_id,
+	tc.content_type, tc.content,
+	tc.author_member_id,
+	tc.author_user_id,
+	(SELECT ui.updated_at FROM user_icons ui WHERE ui.user_id = tc.author_user_id)
+	  AS author_user_icon_updated_at,
+	ma.avatar_spec AS author_avatar_spec,
+	${agentDisplayNameSql('ma', 'm')} AS author_display_name,
+	ma.slug AS author_slug,
+	am.created_at, am.read_at`;
+
+const ASK_JOINS = `JOIN teams t ON t.id = am.team_id
+	JOIN tasks i ON i.id = am.task_id
+	JOIN projects p ON p.id = i.project_id
+	JOIN task_comments tc ON tc.id = am.comment_id
+	LEFT JOIN members m ON m.id = tc.author_member_id
+	LEFT JOIN member_agents ma ON ma.id = tc.author_member_id`;
+
+async function toAskItem(r: AskRow, masterKeyManager: MasterKeyManager): Promise<AdminMentionItem> {
+	return {
+		id: r.id,
+		team_id: r.team_id,
+		team_slug: r.team_slug,
+		task_id: r.task_id,
+		task_identifier: r.task_identifier,
+		task_title: r.task_title,
+		project_slug: r.project_slug,
+		comment_id: r.comment_id,
+		comment_public_id: r.comment_public_id,
+		content_type: r.content_type,
+		credential_name: credentialName(r.content_type, r.content),
+		snippet: buildAskLine(r.content),
+		notice: noticeFields(r.content_type, r.content),
+		author_member_id: r.author_member_id,
+		author_display_name: mentionAuthorName(r),
+		author_slug: r.author_slug,
+		// A human author's uploaded avatar. An agent is drawn from its own
+		// `avatar_spec`, and the built-in CEO/Coach portraits resolve
+		// client-side from the slug.
+		author_icon_url: await signAuthorIconUrl(masterKeyManager, {
+			userId: r.author_user_id,
+			userIconUpdatedAt: r.author_user_icon_updated_at,
+		}),
+		author_avatar_spec: r.author_avatar_spec,
+		created_at: r.created_at,
+		read_at: r.read_at,
+	};
+}
+
+/** Whose asks to read, and how far. */
+interface AskScope {
+	db: Db;
+	teamId: string;
+	userId: string;
+	/** Only asks on this project's tasks. Omitted, every project of the team. */
+	projectId?: string;
+}
+
+/**
+ * One group per task the admin was asked something on, newest unread first.
+ *
+ * Grouping and counting happen in SQL, so a group's counts are true however many
+ * asks the task holds. The ask a group shows is its newest unread one, or its
+ * newest of all once everything is read; the comment it opens is the oldest
+ * unread one by the same rule, so a reader works forward from there.
+ */
+export async function listAskGroups(
+	scope: AskScope & {
+		masterKeyManager: MasterKeyManager;
+		archived?: boolean;
+		/** Leave out tasks with nothing unread. */
+		unreadOnly?: boolean;
+		limit?: number;
+	},
+): Promise<AdminAskGroup[]> {
+	const { db, teamId, userId, projectId, masterKeyManager, archived, unreadOnly } = scope;
+	const rows = await db.query<
+		AskRow & {
+			unread_count: number;
+			total_count: number;
+			oldest_unread_at: string | null;
+			target_comment_public_id: string;
+			has_credential_request: boolean;
+		}
+	>(
+		// `archived_at` is spelled as a literal predicate so each view reads its own
+		// partial index.
+		`WITH grouped AS (
+		   SELECT x.task_id,
+		          count(*) FILTER (WHERE x.read_at IS NULL)::int AS unread_count,
+		          count(*)::int AS total_count,
+		          min(x.created_at) FILTER (WHERE x.read_at IS NULL) AS oldest_unread_at,
+		          (array_agg(x.id ORDER BY (x.read_at IS NULL) DESC, x.created_at DESC, x.id DESC))[1]
+		            AS latest_id,
+		          (array_agg(x.comment_id ORDER BY x.created_at, x.id)
+		             FILTER (WHERE x.read_at IS NULL))[1] AS oldest_unread_comment_id,
+		          bool_or(xc.content_type = '${CommentContentType.CredentialRequest}')
+		            FILTER (WHERE x.read_at IS NULL) AS unread_credential,
+		          max(x.created_at) AS newest_at
+		     FROM admin_mentions x
+		     JOIN task_comments xc ON xc.id = x.comment_id
+		     JOIN tasks xt ON xt.id = x.task_id
+		    WHERE x.team_id = $1 AND x.user_id = $2
+		      AND x.archived_at IS ${archived ? 'NOT NULL' : 'NULL'}
+		      AND ($3::uuid IS NULL OR xt.project_id = $3::uuid)
+		    GROUP BY x.task_id
+		   ${unreadOnly ? 'HAVING count(*) FILTER (WHERE x.read_at IS NULL) > 0' : ''}
+		    ORDER BY (count(*) FILTER (WHERE x.read_at IS NULL) > 0) DESC, max(x.created_at) DESC
+		    LIMIT $4
+		 )
+		 SELECT ${ASK_COLUMNS},
+		        g.unread_count, g.total_count, g.oldest_unread_at,
+		        COALESCE(otc.public_id, tc.public_id) AS target_comment_public_id,
+		        COALESCE(g.unread_credential, tc.content_type = '${CommentContentType.CredentialRequest}')
+		          AS has_credential_request
+		   FROM grouped g
+		   JOIN admin_mentions am ON am.id = g.latest_id
+		   ${ASK_JOINS}
+		   LEFT JOIN task_comments otc ON otc.id = g.oldest_unread_comment_id
+		  ORDER BY (g.unread_count > 0) DESC, g.newest_at DESC, am.id`,
+		[teamId, userId, projectId ?? null, scope.limit ?? ASK_GROUP_LIMIT],
+	);
+	return Promise.all(
+		rows.rows.map(async (r) => ({
+			task_id: r.task_id,
+			task_identifier: r.task_identifier,
+			task_title: r.task_title,
+			project_slug: r.project_slug,
+			team_slug: r.team_slug,
+			unread_count: r.unread_count,
+			total_count: r.total_count,
+			oldest_unread_at: r.oldest_unread_at,
+			target_comment_public_id: r.target_comment_public_id,
+			has_credential_request: r.has_credential_request,
+			latest: await toAskItem(r, masterKeyManager),
+		})),
+	);
+}
+
+/** Unread asks, and the tasks that hold them. */
+export async function countUnreadAsks({
+	db,
+	teamId,
+	userId,
+	projectId,
+}: AskScope): Promise<{ task_count: number; ask_count: number }> {
+	const result = await db.query<{ task_count: number; ask_count: number }>(
+		`SELECT count(DISTINCT am.task_id)::int AS task_count, count(*)::int AS ask_count
+		   FROM admin_mentions am
+		   JOIN tasks i ON i.id = am.task_id
+		  WHERE am.team_id = $1 AND am.user_id = $2
+		    AND am.read_at IS NULL AND am.archived_at IS NULL
+		    AND ($3::uuid IS NULL OR i.project_id = $3::uuid)`,
+		[teamId, userId, projectId ?? null],
+	);
+	return result.rows[0] ?? { task_count: 0, ask_count: 0 };
+}
+
+/** The admin's unread asks on one task, oldest first. */
+export async function listTaskAsks({
+	db,
+	teamId,
+	userId,
+	taskId,
+	masterKeyManager,
+}: AskScope & {
+	taskId: string;
+	masterKeyManager: MasterKeyManager;
+}): Promise<AdminMentionItem[]> {
+	const rows = await db.query<AskRow>(
+		`SELECT ${ASK_COLUMNS}
+		   FROM admin_mentions am
+		   ${ASK_JOINS}
+		  WHERE am.task_id = $1 AND am.team_id = $2 AND am.user_id = $3
+		    AND am.read_at IS NULL AND am.archived_at IS NULL
+		  ORDER BY am.created_at, am.id
+		  LIMIT $4`,
+		[taskId, teamId, userId, TASK_ASK_LIMIT],
+	);
+	return Promise.all(rows.rows.map((r) => toAskItem(r, masterKeyManager)));
+}

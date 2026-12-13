@@ -66,7 +66,7 @@ import {
 import {
 	detectPassiveTeammateAsks,
 	detectUnlinkedTeammateAsks,
-	extractMentionSlugs,
+	extractNotifiedSlugs,
 } from '../lib/mentions';
 import { credentialSecretValues, SecretMasker } from '../lib/secret-masker';
 import { terminalStatusParams, withTransaction } from '../lib/sql';
@@ -3235,7 +3235,7 @@ export async function runAgent(
 				try {
 					const finalMessage = parser.getFinalAssistantMessage();
 					if (finalMessage?.trim()) {
-						const activeMentions = extractMentionSlugs(finalMessage);
+						const activeMentions = extractNotifiedSlugs(finalMessage);
 						// Name-only asks — a handoff written in a form that wakes nobody —
 						// scoped to the run team's roster + HQ instance agents + @admin (the
 						// slugs a mention here can wake). Both spellings count: the bare/bold
@@ -3269,7 +3269,7 @@ export async function runAgent(
 							);
 							const delivered = new Set<string>();
 							for (const c of posted.rows) {
-								for (const slug of extractMentionSlugs(c.content)) delivered.add(slug);
+								for (const slug of extractNotifiedSlugs(c.content)) delivered.add(slug);
 							}
 
 							if (activeMentions.length > 0 || nameOnlyAsks.length > 0) {

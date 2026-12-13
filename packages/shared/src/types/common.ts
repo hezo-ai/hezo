@@ -885,6 +885,28 @@ export interface AdminMentionItem {
 	read_at: string | null;
 }
 
+/**
+ * Everything one task has asked the admin, as one inbox card. The counts cover
+ * every ask in the view (the inbox, or its archive); only the newest is carried.
+ */
+export interface AdminAskGroup {
+	task_id: string;
+	task_identifier: string;
+	task_title: string;
+	project_slug: string;
+	team_slug: string;
+	/** Zero once every ask on the task has been viewed. */
+	unread_count: number;
+	total_count: number;
+	oldest_unread_at: string | null;
+	/** The comment the card opens: the oldest unread ask, or the newest when all are read. */
+	target_comment_public_id: string;
+	/** Whether one of the asks still unread wants a credential. */
+	has_credential_request: boolean;
+	/** The newest unread ask, or the newest of all when every one is read. */
+	latest: AdminMentionItem;
+}
+
 export const MembershipRole = { Admin: 'admin', Member: 'member' } as const;
 export type MembershipRole = (typeof MembershipRole)[keyof typeof MembershipRole];
 
@@ -1978,6 +2000,11 @@ export const AuditAction = {
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];
 
 export const TERMINAL_TASK_STATUSES = [TaskStatus.Done, TaskStatus.Cancelled] as const;
+
+/** Every status that still has work ahead of it. */
+export const OPEN_TASK_STATUSES: readonly TaskStatus[] = Object.values(TaskStatus).filter(
+	(status) => !(TERMINAL_TASK_STATUSES as readonly TaskStatus[]).includes(status),
+);
 
 export const PRIORITY_ORDER: Record<TaskPriority, number> = {
 	[TaskPriority.Urgent]: 0,

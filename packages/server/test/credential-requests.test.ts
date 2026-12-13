@@ -1,3 +1,4 @@
+import type { AdminAskGroup, ProjectNeedsYou } from '@hezo/shared';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decrypt } from '../src/crypto/encryption';
@@ -739,15 +740,10 @@ describe('credential requests in the admin inbox', () => {
 		expect(rows.rows.length).toBeGreaterThanOrEqual(1);
 		expect(rows.rows.every((r) => r.read_at === null)).toBe(true);
 
-		const inbox = await app.request(`/api/projects/${projectSlug}/inbox/mentions`, {
+		const inbox = await app.request(`/api/projects/${projectSlug}/inbox/ask-groups`, {
 			headers: authHeader(token),
 		});
-		const items = (await inbox.json()).data as Array<{
-			comment_id: string;
-			content_type: string;
-			credential_name: string | null;
-			snippet: string;
-		}>;
+		const items = ((await inbox.json()).data as AdminAskGroup[]).map((group) => group.latest);
 		const row = items.find((i) => i.comment_id === commentId);
 		expect(row?.content_type).toBe('credential_request');
 		expect(row?.credential_name).toBe('INBOX_ROW_KEY');
@@ -802,7 +798,7 @@ describe('credential requests in the admin inbox', () => {
 		const needsYou = await app.request(`/api/projects/${projectSlug}/inbox/needs-you`, {
 			headers: authHeader(token),
 		});
-		const items = ((await needsYou.json()).data as { items: unknown[] }).items;
-		expect(JSON.stringify(items)).not.toContain('INBOX_ROW_KEY');
+		const { ask_groups } = (await needsYou.json()).data as ProjectNeedsYou;
+		expect(JSON.stringify(ask_groups)).not.toContain('INBOX_ROW_KEY');
 	});
 });

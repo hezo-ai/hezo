@@ -150,8 +150,8 @@ start Hezo with `--egress-allow-private-targets` (or
 
 You're always the one who provides a secret:
 
-- **An agent asks** - when an agent hits something it needs a credential for, it
-  requests one. The request lands in your Inbox (and the project Dashboard's action items)
+- **An agent asks** - when an agent hits something it needs a credential for, it requests
+  one. The request lands in your Inbox (and under **Needs you** on the project Dashboard)
   and you paste the value into the task thread. It's encrypted and stored immediately, and
   the agent only ever references it by placeholder afterwards. If a credential with that
   name is already stored, the value you paste replaces it.

@@ -1,16 +1,15 @@
-import { type AdminMentionItem, ApprovalStatus } from '@hezo/shared';
+import { type AdminAskGroup, ApprovalStatus } from '@hezo/shared';
 import { CheckCheck, Inbox, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useAllAdminMentions, useMarkAllMentionsRead } from '../hooks/use-admin-mentions';
 import { type Approval, useAllApprovals } from '../hooks/use-approvals';
+import { useAskGroups, useMarkAllAsksRead } from '../hooks/use-ask-groups';
 import { useMediaQuery } from '../hooks/use-media-query';
 import { useI18n } from '../lib/i18n';
-import { inboxRowSnippet } from '../lib/inbox-row-kind';
+import { askLine } from '../lib/inbox-row-kind';
 import { compareInboxRowsForSort, InboxSortOrder } from '../lib/inbox-sort';
-import type { NoticeTextLocale } from '../lib/system-notice-text';
 import { ApprovalCard } from './approval-card';
+import { AskGroupCard } from './ask-group-card';
 import { InboxFilterDialog } from './inbox-filter-dialog';
-import { MentionCard } from './mention-card';
 import { CountOverlayBadge } from './ui/count-overlay-badge';
 import { EmptyState } from './ui/empty-state';
 import { FilterPills } from './ui/filter-pills';
@@ -38,22 +37,22 @@ type InboxRow =
 			approval: Approval;
 	  }
 	| {
-			kind: 'mention';
+			kind: 'asks';
 			created_at: string;
 			key: string;
 			read: boolean;
 			search: string;
-			mention: AdminMentionItem;
+			group: AdminAskGroup;
 	  };
 
-function mentionSearch(m: AdminMentionItem, locale: NoticeTextLocale): string {
+function askGroupSearch(group: AdminAskGroup, i18n: ReturnType<typeof useI18n>): string {
+	const { latest } = group;
 	return [
-		m.task_identifier,
-		m.task_title,
-		m.author_slug,
-		m.author_display_name,
-		m.credential_name,
-		inboxRowSnippet(m, locale),
+		group.task_identifier,
+		group.task_title,
+		latest.author_slug,
+		latest.author_display_name,
+		askLine(latest, i18n),
 	]
 		.filter(Boolean)
 		.join(' ')
@@ -81,10 +80,10 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 	const { data: approvals, isLoading: approvalsLoading } = useAllApprovals(projectSlugs, {
 		archived: archivedView,
 	});
-	const { data: mentions, isLoading: mentionsLoading } = useAllAdminMentions(projectSlugs, {
+	const { data: askGroups, isLoading: asksLoading } = useAskGroups(projectSlugs, {
 		archived: archivedView,
 	});
-	const markAllRead = useMarkAllMentionsRead();
+	const markAllRead = useMarkAllAsksRead();
 	const [search, setSearch] = useState('');
 	const [debouncedSearch, setDebouncedSearch] = useState('');
 	const [filtersOpen, setFiltersOpen] = useState(false);
@@ -111,7 +110,7 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 		return () => clearTimeout(handle);
 	}, [search]);
 
-	const isLoading = approvalsLoading || mentionsLoading;
+	const isLoading = approvalsLoading || asksLoading;
 
 	const rows = useMemo<InboxRow[]>(() => {
 		const approvalRows = (approvals ?? []).map<InboxRow>((a) => ({
@@ -122,16 +121,16 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 			search: approvalSearch(a),
 			approval: a,
 		}));
-		const mentionRows = (mentions ?? []).map<InboxRow>((m) => ({
-			kind: 'mention',
-			created_at: m.created_at,
-			key: `mention:${m.id}`,
-			read: !!m.read_at,
-			search: mentionSearch(m, i18n),
-			mention: m,
+		const askRows = askGroups.map<InboxRow>((group) => ({
+			kind: 'asks',
+			created_at: group.latest.created_at,
+			key: `asks:${group.task_id}`,
+			read: group.unread_count === 0,
+			search: askGroupSearch(group, i18n),
+			group,
 		}));
-		return [...approvalRows, ...mentionRows].sort((a, b) => compareInboxRowsForSort(a, b, sort));
-	}, [approvals, mentions, sort, i18n]);
+		return [...approvalRows, ...askRows].sort((a, b) => compareInboxRowsForSort(a, b, sort));
+	}, [approvals, askGroups, sort, i18n]);
 
 	const filtered = useMemo(() => {
 		return rows.filter((row) => {
@@ -142,18 +141,15 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 		});
 	}, [rows, readFilter, debouncedSearch]);
 
-	// Projects that still have an unread mention. "Mark all as read" targets
-	// mentions only — approvals become read by being resolved, not dismissed.
-	const unreadMentionSlugs = useMemo(() => {
-		const slugs = new Set<string>();
-		for (const m of mentions ?? []) {
-			if (!m.read_at) slugs.add(m.project_slug);
-		}
-		return [...slugs];
-	}, [mentions]);
+	// Projects that still have an unread ask. "Mark all as read" targets asks
+	// only - approvals become read by being resolved, not dismissed.
+	const unreadAskSlugs = useMemo(
+		() => [...new Set(askGroups.filter((g) => g.unread_count > 0).map((g) => g.project_slug))],
+		[askGroups],
+	);
 
 	const handleMarkAllRead = () => {
-		for (const slug of unreadMentionSlugs) {
+		for (const slug of unreadAskSlugs) {
 			markAllRead.mutate(slug);
 		}
 	};
@@ -161,7 +157,7 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 	// Only offered where it applies: an approval becomes read by being resolved,
 	// so the action belongs to the unread view alone.
 	const markAllReadAvailable = readFilter === 'unread';
-	const markAllReadDisabled = unreadMentionSlugs.length === 0 || markAllRead.isPending;
+	const markAllReadDisabled = unreadAskSlugs.length === 0 || markAllRead.isPending;
 
 	// How many of the two controls are off their default. Shown on the mobile
 	// trigger so a narrowed inbox never reads as an empty one.
@@ -286,7 +282,7 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 						row.kind === 'approval' ? (
 							<ApprovalCard key={row.key} approval={row.approval} showTeam={scope === 'global'} />
 						) : (
-							<MentionCard key={row.key} mention={row.mention} showTeam={scope === 'global'} />
+							<AskGroupCard key={row.key} group={row.group} showTeam={scope === 'global'} />
 						),
 					)}
 				</div>

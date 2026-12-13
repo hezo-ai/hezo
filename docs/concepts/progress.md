@@ -35,9 +35,10 @@ Reading down the page:
 - a **metric strip** - what needs you, how many agents are working, open tasks, goal progress and
   month-to-date tokens. Each tile is a link to the page that owns its number: the inbox, the team,
   the task list, your goals and the budget,
+- what **needs you**: approvals, and one card for each task with a question you have not seen,
+- the **work in flight**, with sub-tasks grouped under the task they belong to,
 - the **progress summary** above,
 - a strip naming the agents **working right now** and the task each is on,
-- **action items** waiting on you, and the tasks **in progress**,
 - your [**goals**](/docs/concepts/goals) and your **token usage**,
 - the **progress update runs** that produced the summary.
 

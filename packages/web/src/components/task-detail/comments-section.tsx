@@ -8,6 +8,7 @@ import {
 	type ThreadFoldContext,
 } from '@hezo/shared';
 import { useLocation } from '@tanstack/react-router';
+import { ArrowRight } from 'lucide-react';
 import {
 	Fragment,
 	useCallback,
@@ -18,7 +19,6 @@ import {
 	useState,
 } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { useAdminMentions, useMarkMentionRead } from '../../hooks/use-admin-mentions';
 import { useAgentLookup } from '../../hooks/use-agent-lookup';
 import {
 	type Comment,
@@ -27,8 +27,11 @@ import {
 	skeletonNeedsBody,
 	useCommentSkeletons,
 } from '../../hooks/use-comments';
+import type { TaskAskMarkers } from '../../hooks/use-task-ask-markers';
 import type { Task } from '../../hooks/use-tasks';
 import { useI18n } from '../../lib/i18n';
+import { pinnedStripPx } from '../../lib/pinned-strip';
+import { jumpToComment } from '../comment-renderers';
 import { CommentRow } from './comment-row';
 import { EventGroupRow } from './event-group-row';
 
@@ -78,6 +81,7 @@ interface CommentsSectionProps {
 	onStartReply: (comment: Comment) => void;
 	/** Which rows the reader sees. Detailed renders every row, as it always has. */
 	view: TaskView;
+	askMarkers: TaskAskMarkers;
 }
 
 /**
@@ -95,8 +99,9 @@ export function CommentsSection({
 	scrollParent,
 	onStartReply,
 	view,
+	askMarkers,
 }: CommentsSectionProps) {
-	const { plural } = useI18n();
+	const { t, plural } = useI18n();
 	const { data: comments } = useCommentSkeletons(projectId, taskId);
 	const skeletonById = useMemo(() => {
 		const m = new Map<string, CommentSkeleton>();
@@ -131,46 +136,9 @@ export function CommentsSection({
 	const scheduleBodyFlushRef = useRef(scheduleBodyFlush);
 	scheduleBodyFlushRef.current = scheduleBodyFlush;
 
-	// --- Mark a pending @admin inbox notification read once its comment is seen ---
-	// A notification stays unread until the user actually views its comment. Only
-	// fetch the caller's mentions when this task has an unread one (a server-
-	// computed flag on the task), so ordinary task views make no extra request.
-	// Marking reuses the inbox card's mutation and is idempotent server-side, so
-	// the two paths never conflict.
-	const { data: adminMentions } = useAdminMentions(taskProjectSlug, task.has_unread_admin_mention);
-	const markMentionRead = useMarkMentionRead();
-	const markMentionReadRef = useRef(markMentionRead);
-	markMentionReadRef.current = markMentionRead;
-	// comment_id (a globally-unique UUID) -> mentionId for the caller's UNREAD
-	// mentions. public_id can't key this — it's only unique within one task.
-	const pendingMentionByCommentId = useMemo(() => {
-		const map = new Map<string, string>();
-		for (const mention of adminMentions ?? []) {
-			if (!mention.read_at) map.set(mention.comment_id, mention.id);
-		}
-		return map;
-	}, [adminMentions]);
-	// Fires once per comment, at most once (markedCommentsRef), and never while the
-	// tab is hidden. Reads the latest pending map, so a mention that loads after
-	// its comment is already on screen still marks it.
-	const markedCommentsRef = useRef<Set<string>>(new Set());
-	const markCommentReadIfPending = useCallback(
-		(commentId: string) => {
-			if (markedCommentsRef.current.has(commentId)) return;
-			const mentionId = pendingMentionByCommentId.get(commentId);
-			if (!mentionId) return;
-			if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-			markedCommentsRef.current.add(commentId);
-			markMentionReadRef.current.mutate({ projectSlug: taskProjectSlug, mentionId });
-		},
-		[pendingMentionByCommentId, taskProjectSlug],
-	);
-	// Stable handle to the latest marker for the (scroll-parent-stable) observer.
-	const markHandlerRef = useRef(markCommentReadIfPending);
-	markHandlerRef.current = markCommentReadIfPending;
-	// One IntersectionObserver over the thread's scroll parent is the source of
-	// truth for "seen": Virtuoso's 600px overscan mounts rows before they're
-	// visible, so mounting alone is not a view — only real viewport intersection.
+	// One IntersectionObserver over the thread's scroll parent says which rows are
+	// on screen: Virtuoso's overscan mounts rows before they're visible, so
+	// mounting alone must not load a body - only real viewport intersection.
 	const observerRef = useRef<IntersectionObserver | null>(null);
 	const mountedRowsRef = useRef<Map<string, HTMLElement>>(new Map());
 	const visibleCommentsRef = useRef<Set<string>>(new Set());
@@ -195,7 +163,6 @@ export function CommentsSection({
 					if (!commentId) continue;
 					if (entry.isIntersecting) {
 						visibleCommentsRef.current.add(commentId);
-						markHandlerRef.current(commentId);
 					} else {
 						visibleCommentsRef.current.delete(commentId);
 					}
@@ -239,13 +206,6 @@ export function CommentsSection({
 			if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
 		};
 	}, [scrollParent, loadVisibleBodies]);
-	// Both the comments and the mentions load asynchronously (and the stubbed
-	// observer in component tests fires on observe, before mentions resolve), so a
-	// mention can arrive after its comment is already visible. Re-check the
-	// on-screen rows whenever the pending set changes.
-	useEffect(() => {
-		for (const commentId of visibleCommentsRef.current) markCommentReadIfPending(commentId);
-	}, [markCommentReadIfPending]);
 
 	// Resolve agent comment authors to the full roster entry, so the avatar + name
 	// link to the agent's page and carry the identity hover card. Reads the
@@ -351,7 +311,11 @@ export function CommentsSection({
 	// fires `popstate`. Catch both so those jumps still drive the executor.
 	useEffect(() => {
 		if (typeof window === 'undefined') return;
-		const onHashChange = () => setHashTarget(window.location.hash);
+		// An explicit jump always moves, even to the comment the last one landed on.
+		const onHashChange = () => {
+			lastScrolledHashRef.current = null;
+			setHashTarget(window.location.hash);
+		};
 		window.addEventListener('hashchange', onHashChange);
 		window.addEventListener('popstate', onHashChange);
 		return () => {
@@ -400,10 +364,10 @@ export function CommentsSection({
 
 		const consumedHash = hashTarget;
 		const timers: ReturnType<typeof setTimeout>[] = [];
-		// Headroom left above the landed comment: matches the rows' `scroll-mt-20`
-		// (scroll-margin-top: 80px) that `scrollIntoView({ block: 'start' })`
-		// honours, and the wake-the-list pre-scroll below.
-		const HEADROOM = 80;
+		// Headroom left above the landed comment: matches the rows' scroll margin,
+		// which `scrollIntoView({ block: 'start' })` honours, and the wake-the-list
+		// pre-scroll below.
+		const headroom = pinnedStripPx();
 		let settled = false;
 
 		// The live DOM node we're aiming at: the highlighted comment, or the
@@ -428,6 +392,9 @@ export function CommentsSection({
 			if (window.location.hash === consumedHash) {
 				window.history.replaceState(null, '', window.location.pathname + window.location.search);
 			}
+			// The jump is spent. Clearing it is what lets the same comment be the next
+			// target too - a state that already holds the hash would not change.
+			setHashTarget((prev) => (prev === consumedHash ? '' : prev));
 		};
 
 		// Never fight the user: the first real scroll *intent* aborts the
@@ -460,14 +427,14 @@ export function CommentsSection({
 			const listTop = listContainerRef.current.getBoundingClientRect().top;
 			const parentTop = scrollParent.getBoundingClientRect().top;
 			const offset = scrollParent.scrollTop + listTop - parentTop;
-			scrollParent.scrollTo({ top: Math.max(0, offset - HEADROOM), behavior: 'auto' });
+			scrollParent.scrollTo({ top: Math.max(0, offset - headroom), behavior: 'auto' });
 		}
 
 		// Re-anchor the target to the TOP of the viewport (not centred), absorbing
 		// post-mount height growth (LazyMount run comments, async log bodies) that
 		// would otherwise leave a single scroll short. Each tick mounts the row via
 		// Virtuoso (`align: 'start'`), then fine-tunes against its real rendered
-		// position; `scroll-mt-20` provides the 80px headroom. The loop self-
+		// position; the row's scroll margin provides the headroom. The loop self-
 		// terminates once the row has held its spot for two consecutive ticks, or
 		// when the budget runs out — so it doesn't keep yanking the viewport.
 		//
@@ -488,7 +455,7 @@ export function CommentsSection({
 			const top = el
 				? el.getBoundingClientRect().top - scrollParent.getBoundingClientRect().top
 				: null;
-			landedStreak = top !== null && Math.abs(top - HEADROOM) <= 8 ? landedStreak + 1 : 0;
+			landedStreak = top !== null && Math.abs(top - headroom) <= 8 ? landedStreak + 1 : 0;
 
 			if (landedStreak >= 2 || attempt >= scrollDelays.length - 1) {
 				finish();
@@ -515,8 +482,25 @@ export function CommentsSection({
 		return () => clearTimeout(t);
 	}, [highlightedCommentId]);
 
+	// "Next" walks the asks in order from the last one jumped to, then starts over.
+	const lastJumpedAskRef = useRef(0);
+	useEffect(() => {
+		if (!highlightedCommentId) return;
+		const landed = askMarkers.asks.find((a) => a.ask.comment_public_id === highlightedCommentId);
+		if (landed) lastJumpedAskRef.current = landed.number;
+	}, [highlightedCommentId, askMarkers.asks]);
+	const jumpToNextAsk = (e: React.MouseEvent) => {
+		const { unseen } = askMarkers;
+		const next = unseen.find((a) => a.number > lastJumpedAskRef.current) ?? unseen[0];
+		if (next) jumpToComment(next.ask.comment_public_id)(e);
+	};
+
 	const renderComment = (c: CommentSkeleton) => (
 		<CommentRow
+			ask={askMarkers.byCommentId.get(c.id)}
+			askTotal={askMarkers.asks.length}
+			markAskSeen={askMarkers.markSeen}
+			scrollParent={scrollParent}
 			comment={c}
 			comments={comments ?? []}
 			projectId={projectId}
@@ -539,7 +523,15 @@ export function CommentsSection({
 
 	return (
 		<div ref={listContainerRef} className="mb-4" data-testid="comments-list">
-			<div className="flex items-center gap-1.5 mb-4">
+			{/* Pinned under the breadcrumb while this visit has asks to walk, so "Next"
+			    stays in reach down a long thread. */}
+			<div
+				className={`mb-2 flex items-center gap-1.5 py-1 ${
+					askMarkers.asks.length > 0
+						? 'sticky top-[calc(var(--container-banner-h,0px)_+_2.5rem)] z-[5] bg-bg'
+						: ''
+				}`}
+			>
 				<h3 className="text-[13px] text-text-1 font-medium">Comments</h3>
 				<span
 					className="bg-surface-2 px-[7px] py-px rounded-full text-[11px] text-text-2"
@@ -551,6 +543,19 @@ export function CommentsSection({
 					<span className="text-[11px] text-text-3" data-testid="thread-folded-count">
 						{`+ ${plural('thread.group.events', foldedCount)}`}
 					</span>
+				)}
+				{askMarkers.unseen.length > 0 && (
+					<button
+						type="button"
+						onClick={jumpToNextAsk}
+						data-testid="ask-next"
+						className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-medium text-accent-soft-fg hover:underline"
+					>
+						<span className="tabular-nums">{plural('ask.count', askMarkers.unseen.length)}</span>
+						<span aria-hidden="true">·</span>
+						{t('tasks.asks.next')}
+						<ArrowRight className="h-3 w-3" aria-hidden="true" />
+					</button>
 				)}
 			</div>
 			{scrollParent && (

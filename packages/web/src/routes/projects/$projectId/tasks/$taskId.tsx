@@ -27,6 +27,7 @@ import {
 import { useExecutionLock } from '../../../../hooks/use-execution-locks';
 import { useInstanceSettings } from '../../../../hooks/use-instance-settings';
 import { useScrollToBottom } from '../../../../hooks/use-scroll-to-bottom';
+import { useTaskAskMarkers } from '../../../../hooks/use-task-ask-markers';
 import { useTask, useTaskSections, useUpdateTask } from '../../../../hooks/use-tasks';
 import { PANEL_MOTION_TRANSITION } from '../../../../lib/panel-motion';
 
@@ -84,6 +85,7 @@ function TaskDetailView({ projectId, taskId }: { projectId: string; taskId: stri
 	const { data: agents } = useAgents(projectId);
 	const { data: lock } = useExecutionLock(projectId, taskId);
 	const updateTask = useUpdateTask(projectId, taskId);
+	const askMarkers = useTaskAskMarkers(projectId, taskId);
 	// Which folding cards are open is saved on the task, so it survives the
 	// per-visit remount above and is the same for everyone who opens the task.
 	const sections = useTaskSections(projectId, taskId, task?.sections_open);
@@ -189,6 +191,8 @@ function TaskDetailView({ projectId, taskId }: { projectId: string; taskId: stri
 						view={view}
 						setView={setViewOverride}
 						defaultView={defaultView}
+						unseenAsks={askMarkers.unseen}
+						onAskJump={() => setSidebarOpen(false)}
 					/>
 				</TaskMetaRail>
 			}
@@ -240,6 +244,7 @@ function TaskDetailView({ projectId, taskId }: { projectId: string; taskId: stri
 							scrollParent={scrollParent}
 							onStartReply={startReply}
 							view={view}
+							askMarkers={askMarkers}
 						/>
 
 						<CommentComposer

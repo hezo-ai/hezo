@@ -1,10 +1,9 @@
-// Real Chromium (testing decision tree #1 + #4): a pending @admin notification
-// must be marked read only once its comment actually scrolls into the real
-// viewport. The below-the-fold comment has to stay unread until a real scroll
-// brings it on screen — happy-dom has no layout and its stubbed
-// IntersectionObserver reports every mounted row as visible, so this precision
-// can only be proven in the browser. The mark-on-view wiring and cross-task
-// scoping are covered cheaply by
+// Real Chromium (testing decision tree #1 + #4): an ask counts as seen only once
+// the line that asks has been on screen. Having the comment's header in view is
+// not enough, and neither is a comment below the fold - happy-dom has no layout
+// and its stubbed IntersectionObserver reports every mounted row as visible, so
+// this precision can only be proven in the browser. The markers, their numbers
+// and the walk between them are covered cheaply by
 // packages/web/test/task-comment-notification-read.test.tsx.
 
 import { expect, test } from './fixtures';
@@ -61,21 +60,19 @@ async function mcpCreateComment(
 	}
 }
 
-/** read_at for the caller's admin-mention whose comment snippet carries `marker`. */
-async function mentionReadAt(
+/** Whether the session user has yet to see the ask carrying `marker`. */
+async function isUnseen(
 	page: Page,
 	projectSlug: string,
+	taskId: string,
 	token: string,
 	marker: string,
-): Promise<string | null | 'missing'> {
-	const res = await page.request.get(`/api/projects/${projectSlug}/inbox/mentions`, {
+): Promise<boolean> {
+	const res = await page.request.get(`/api/projects/${projectSlug}/tasks/${taskId}/asks`, {
 		headers: { Authorization: `Bearer ${token}` },
 	});
-	const mentions = (
-		(await res.json()) as { data: Array<{ snippet: string; read_at: string | null }> }
-	).data;
-	const found = mentions.find((m) => m.snippet.includes(marker));
-	return found ? found.read_at : 'missing';
+	const asks = ((await res.json()) as { data: Array<{ snippet: string }> }).data;
+	return asks.some((ask) => ask.snippet.includes(marker));
 }
 
 const scrollMainToBottom = (page: Page) =>
@@ -85,7 +82,7 @@ const scrollMainToBottom = (page: Page) =>
 		.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
 
 test.describe('Inbox notification read-on-view', () => {
-	test('a comment marks its notification read only once it scrolls into view', async ({
+	test('an ask is seen only once its own line is on screen, not its comment', async ({
 		sharedPage: page,
 		sharedWorkspace,
 	}) => {
@@ -132,12 +129,32 @@ test.describe('Inbox notification read-on-view', () => {
 				),
 			);
 		}
-		// Bottom @admin comment — below the fold.
-		await mcpCreateComment(page, apiKey, project.slug, task.id, `@admin ${BOTTOM} please confirm.`);
+		// Bottom @admin comment — below the fold, and taller than the screen, with the
+		// ask on its last line.
+		const report = Array.from({ length: 40 }, (_, i) => `Finding ${i}.`).join('\n\n');
+		await mcpCreateComment(
+			page,
+			apiKey,
+			project.slug,
+			task.id,
+			`${report}\n\n@admin ${BOTTOM} please confirm.`,
+		);
 
-		// Both notifications start unread.
-		expect(await mentionReadAt(page, project.slug, token, TOP)).toBeNull();
-		expect(await mentionReadAt(page, project.slug, token, BOTTOM)).toBeNull();
+		const unseen = (marker: string) => isUnseen(page, project.slug, task.id, token, marker);
+		expect(await unseen(TOP)).toBe(true);
+		expect(await unseen(BOTTOM)).toBe(true);
+
+		// The inbox holds both asks on one card, whose strip is drawn in the same
+		// accent as its task number. A plain border utility loses to the stylesheet's own
+		// border colour, which only a browser can show.
+		await page.goto(`/projects/${project.slug}/inbox`);
+		const inboxCard = page.getByTestId('ask-group-card');
+		await expect(inboxCard).toHaveCount(1);
+		await expect(inboxCard.getByTestId('ask-group-count')).toHaveText('2 asks');
+		const accent = await inboxCard
+			.getByText(task.identifier, { exact: true })
+			.evaluate((el) => getComputedStyle(el).color);
+		await expect(inboxCard).toHaveCSS('border-left-color', accent);
 
 		await page.goto(`/projects/${project.slug}/tasks/${task.identifier.toLowerCase()}`);
 		await waitForPageLoad(page);
@@ -148,25 +165,43 @@ test.describe('Inbox notification read-on-view', () => {
 			.first()
 			.evaluate((el) => el.scrollTo({ top: 0 }));
 
-		// The visible top comment's notification is marked read on view.
-		await expect
-			.poll(() => mentionReadAt(page, project.slug, token, TOP), { timeout: 20_000 })
-			.not.toBeNull();
+		// The ask on screen is seen; the one below the fold is not, and keeps its number.
+		await expect.poll(() => unseen(TOP), { timeout: 20_000 }).toBe(false);
+		expect(await unseen(BOTTOM)).toBe(true);
 
-		// The below-the-fold comment's notification is still unread — never seen.
-		expect(await mentionReadAt(page, project.slug, token, BOTTOM)).toBeNull();
+		// "Next" lands on the top of the long comment. Its header and marker are on
+		// screen and its ask is not, so it stays unseen well past the time a read takes.
+		const next = page.getByTestId('ask-next');
+		await expect(next).toContainText('1 ask');
+		await next.click();
+		const row = page.locator('[data-testid="ask-row"]', { hasText: 'Finding 0.' });
+		await expect(row.getByText('Finding 0.')).toBeInViewport({ timeout: 10_000 });
+		const marker = row.getByTestId('ask-marker');
+		await expect(marker).toBeInViewport();
+		await expect(marker).toHaveText('2');
+		await page.waitForTimeout(2500);
+		expect(await unseen(BOTTOM)).toBe(true);
 
-		// Scroll it into view → it now gets marked read. Re-scroll each poll so
-		// Virtuoso's post-mount height growth can't leave the row short of the
-		// viewport.
+		// The marker sits beside the comment, over none of its text.
+		const card = (await row.getByText('Finding 0.').boundingBox())!;
+		const pin = (await marker.boundingBox())!;
+		expect(pin.x).toBeGreaterThanOrEqual(card.x + card.width);
+
+		// Scroll the line itself into view → seen. Re-scroll each poll so Virtuoso's
+		// post-mount height growth can't leave it short of the viewport.
+		const widthBefore = (await row.boundingBox())!.width;
 		await expect
 			.poll(
 				async () => {
 					await scrollMainToBottom(page);
-					return mentionReadAt(page, project.slug, token, BOTTOM);
+					return unseen(BOTTOM);
 				},
-				{ timeout: 20_000, intervals: [500, 1000, 1000, 2000] },
+				{ timeout: 20_000, intervals: [1500, 1500, 2000, 2000] },
 			)
-			.not.toBeNull();
+			.toBe(false);
+		await expect(next).toHaveCount(0);
+		// The marker goes and its strip stays, so nothing reflows under the reader.
+		await expect(row).toHaveAttribute('data-ask-seen', 'true');
+		expect((await row.boundingBox())!.width).toBe(widthBefore);
 	});
 });

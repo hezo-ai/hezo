@@ -929,7 +929,7 @@ describe('template resolver', () => {
 		expect(result).toContain("lands in no admin's inbox");
 		// The approval-ask case is carried by the rule itself rather than a worked
 		// example: `@admin` is the ask, and the passive form stalls the task.
-		expect(result).toContain('active admin reference; lands a row in every admin');
+		expect(result).toContain('active admin reference; asking with it lands a row in every admin');
 	});
 
 	it('mention discipline makes a completion report that hands off the next action an active @, and warns against inverting admin/teammate', async () => {

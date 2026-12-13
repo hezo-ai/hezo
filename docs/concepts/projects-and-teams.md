@@ -32,25 +32,26 @@ at-a-glance home for that project, listed first in the project sidebar (above **
 
 A normal project dashboard shows, top to bottom:
 
-- **Status** - the Captain's latest project summary (see
+- **Metrics** - what needs you, agents at work, open tasks, goals and tokens. Each one links
+  to its own page.
+- **Needs you** - what the project's **Inbox** holds unread: pending approvals, and one card
+  for each task with a question or credential request you have not seen. **Open inbox**
+  always lands on the cards listed here. Once you have seen a question on its task page it
+  leaves the dashboard, and the Inbox keeps it under **Read**. The Inbox itself can be
+  ordered **Newest** or **Oldest** first, and the order is part of the page's address, so a
+  link you share opens on the same one. On a phone the filters, the order and **Mark all as
+  read** move behind the button beside the search box.
+- **Work in flight** - the work in progress or blocked, with sub-tasks grouped under the task
+  they belong to. Each one shows how many questions wait on you and how many tasks are
+  blocked.
+- **Summary** - the Captain's latest project summary (see
   [Goals & progress](/docs/concepts/goals)).
-- **Action items** - what the project's **Inbox** holds unread: pending approvals, @admin
-  mentions and credential requests. **Open inbox** always lands on the rows listed here,
-  and reading one there clears it from the dashboard while the Inbox keeps it under
-  **Read**. The Inbox itself can be ordered **Newest** or **Oldest** first, and the order
-  is part of the page's address, so a link you share opens on the same one. On a phone the
-  filters, the order and **Mark all as read** move behind the button beside the search box.
-- **In progress** - tasks currently in progress.
-- **Team snapshot** - open-task count, last activity, and any agents currently running.
+- **Agents** - who is working right now, and on which task.
 - **Goals** - the top goals by health.
 - **Usage** - tokens Today / This week / This month / All time, with the same calendar
   budget windows and limits as the [Team & Budget page](/docs/concepts/budgets-and-costs).
 
-Status and action items stay at the top. The four below them are yours to arrange: drag a
-widget by the handle that appears at its top-left on hover, and the new order is saved for
-that project.
-
-**HQ** gets a minimal dashboard: action items, in-progress work, and the team snapshot -
+**HQ** gets a shorter dashboard: what needs you, work in flight, and the agents at work. It has
 no token usage, progress summary, or goals (those belong to ordinary projects).
 
 ## Project icon

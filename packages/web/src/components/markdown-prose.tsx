@@ -483,6 +483,7 @@ export function MarkdownProse({
 							params={{ projectId }}
 							className={adminClasses}
 							data-testid="admin-mention-link"
+							data-admin-ask={agentPassive ? undefined : ''}
 							data-mention-passive={agentPassive ? 'true' : undefined}
 						>
 							{props.children}
@@ -492,6 +493,7 @@ export function MarkdownProse({
 							to="/home/inbox"
 							className={adminClasses}
 							data-testid="admin-mention-link"
+							data-admin-ask={agentPassive ? undefined : ''}
 							data-mention-passive={agentPassive ? 'true' : undefined}
 						>
 							{props.children}

@@ -145,7 +145,7 @@ export const TOOL_DOC_META: Record<string, ToolDocMeta> = {
 	create_task: {
 		category: 'Tasks',
 		returns:
-			'The created task row (it may carry an advisory `warning` string, e.g. when the description backticks a Hezo reference such as an `assets/<path>` - flagged even before that asset exists). Returns `{ error }` on a validation failure.',
+			'The created task row. For an agent it may carry an advisory `warning` string: a description that is missing or backticks a Hezo reference (an `assets/<path>` is flagged even before that asset exists), a title that is long, vague, or names a task or a file, an open task beside it with the same title, or a blocker the task sits under. The task is created either way. Returns `{ error }` on a validation failure.',
 		auth: 'An agent caller may only assign to itself or a direct subordinate; sub-task depth is capped at 3.',
 	},
 	create_tasks: {
@@ -157,13 +157,13 @@ export const TOOL_DOC_META: Record<string, ToolDocMeta> = {
 	update_task: {
 		category: 'Tasks',
 		returns:
-			'The updated task row (may carry a `warning` string), `{ unchanged: true }` when no fields changed, `null` if not found, or `{ error }` on a validation failure.',
+			'The updated task row (may carry the same advisory `warning` as `create_task`, over the fields this call changed), `{ unchanged: true }` when no fields changed, `null` if not found, or `{ error }` on a validation failure.',
 		auth: '`done` is the final completed state; marking a task `done` wakes Coach to review it (except a team-coherence review) but the task stays `done`. `cancelled` is for abandoned work. Agents cannot set `done` while an @admin mention on the task is unanswered by a human; human admins are exempt. Only the admin can re-open a completed (`done`/`cancelled`) task. An agent run is scoped to its own task and may reassign only to itself or a direct subordinate. A run on the task blocks a reassignment only when it belongs to some other agent: an agent can always hand off a task it is running, and a task can always move to whichever agent is already running it. A `parent_task_id` change is rejected when the new parent is in a different project, is the task itself or one of its own sub-tasks, would push the moved sub-tree past the depth cap of 3, or is already done or cancelled while the task being moved is still open. Moving a task out of its former parent wakes that parent when it was the last open sub-task, exactly as closing it would.',
 	},
 	add_task_blocker: {
 		category: 'Tasks',
 		returns:
-			'The dependency row (`id`, `task_id`, `blocked_by_task_id`, `created_at`). Returns `{ error }` for a self-block, an existing dependency, a missing task, or a cycle.',
+			'The dependency row (`id`, `task_id`, `blocked_by_task_id`, `created_at`), with an advisory `warning` when the task now waits on one it sits under, so neither could finish. Returns `{ error }` for a self-block, an existing dependency, a missing task, or a cycle.',
 	},
 	remove_task_blocker: {
 		category: 'Tasks',
@@ -227,7 +227,7 @@ export const TOOL_DOC_META: Record<string, ToolDocMeta> = {
 	create_comment: {
 		category: 'Comments & reactions',
 		returns:
-			"An acknowledgement of the created comment (`id`, `public_id`, `task_id`, `parent_comment_id`, `author_member_id`, `created_at`, `content_length`, and the `attachment_ids` it carries) - never the text you sent - always with a `wake` receipt and optionally with an advisory `warning` string. `wake.woke` lists the teammate slugs the comment actually notified (an active `@slug`, `admin` for the admin inbox fan-out, or the reply target); `wake.named_not_woken` lists roster teammates the text names without notifying them - a passive `@@slug`, or a bare or bold name. Returns `{ error }`, with nothing posted, if `parent_comment_id` does not belong to the task, the text is over the length cap in the tool description, there are more attachment ids than the cap there allows, or an attachment id is malformed, archived or from another project. Setting `parent_comment_id` wakes the parent comment's author.",
+			"An acknowledgement of the created comment (`id`, `public_id`, `task_id`, `parent_comment_id`, `author_member_id`, `created_at`, `content_length`, and the `attachment_ids` it carries) - never the text you sent - always with a `wake` receipt and optionally with an advisory `warning` string. `wake.woke` lists the teammate slugs the comment actually notified (an active `@slug`, `admin` for the admin inbox fan-out, or the reply target); `wake.named_not_woken` lists roster teammates the text names without notifying them - a passive `@@slug`, a bare or bold name, or an `@admin` that only reports on contacting the admin. Returns `{ error }`, with nothing posted, if `parent_comment_id` does not belong to the task, the text is over the length cap in the tool description, there are more attachment ids than the cap there allows, or an attachment id is malformed, archived or from another project. Setting `parent_comment_id` wakes the parent comment's author.",
 	},
 	update_comment: {
 		category: 'Comments & reactions',
