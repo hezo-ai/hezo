@@ -18,7 +18,7 @@ import { countUnreadAsks, listAskGroups, listTaskAsks } from '../services/ask-gr
 export const inboxRoutes = new Hono<Env>();
 
 /**
- * The inbox's ask cards: one per task, unread ones first. Approvals are their own
+ * The inbox's ask cards: one per task, the one asked about last first. Approvals are their own
  * feed and their own cards.
  */
 inboxRoutes.get('/projects/:projectId/inbox/ask-groups', async (c) => {
@@ -26,14 +26,18 @@ inboxRoutes.get('/projects/:projectId/inbox/ask-groups', async (c) => {
 	if (auth.type !== AuthType.Admin) {
 		return err(c, 'FORBIDDEN', 'Only the admin have an inbox', 403);
 	}
-	const groups = await listAskGroups({
+	const { limit, cursor, invalidCursor } = parseCursorPagination(c);
+	if (invalidCursor) return err(c, 'INVALID_REQUEST', 'Malformed cursor', 400);
+	const page = await listAskGroups({
 		db: c.get('db'),
 		teamId: c.get('teamId') as string,
 		userId: auth.userId,
 		masterKeyManager: c.get('masterKeyManager'),
 		archived: c.req.query('archived') === 'true',
+		limit,
+		cursor,
 	});
-	return ok(c, groups);
+	return c.json(page);
 });
 
 /** One task's unread asks for the viewing admin, oldest first: what the thread marks. */
@@ -190,6 +194,7 @@ inboxRoutes.get('/projects/:projectId/inbox/needs-you', async (c) => {
 			masterKeyManager: c.get('masterKeyManager'),
 			unreadOnly: true,
 			limit: NEEDS_YOU_LIMIT,
+			cursor: null,
 		}),
 		countUnreadAsks(scope),
 		db.query<ProjectDashboardApproval>(
@@ -223,7 +228,7 @@ inboxRoutes.get('/projects/:projectId/inbox/needs-you', async (c) => {
 	]);
 
 	const body: ProjectNeedsYou = {
-		ask_groups: askGroups,
+		ask_groups: askGroups.data,
 		approvals: approvals.rows,
 		card_count: asks.task_count + (approvalCount.rows[0]?.count ?? 0),
 		...asks,

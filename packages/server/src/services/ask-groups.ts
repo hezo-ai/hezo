@@ -21,8 +21,13 @@ const SNIPPET_MAX_LEN = 180;
  */
 const SNIPPET_SCAN_LIMIT = 4000;
 
-/** Cards one inbox read returns. Unread groups sort first, so the cut falls on read ones. */
-const ASK_GROUP_LIMIT = 200;
+/**
+ * A timestamp as a page cursor carries it, at the column's full precision:
+ * rounded down, it would sort before the row it came from and serve that row
+ * again.
+ */
+const cursorTimestampSql = (column: string) =>
+	`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /**
  * The one line of prose an inbox row shows. Comment bodies are Markdown, so the
@@ -217,7 +222,8 @@ interface AskScope {
 }
 
 /**
- * One group per task the admin was asked something on, newest unread first.
+ * A page of groups, one per task the admin was asked something on, the task
+ * asked about last first.
  *
  * Grouping and counting happen in SQL, so a group's counts are true however many
  * asks the task holds. The ask a group shows is its newest unread one, or its
@@ -230,10 +236,10 @@ export async function listAskGroups(
 		archived?: boolean;
 		/** Leave out tasks with nothing unread. */
 		unreadOnly?: boolean;
-		limit?: number;
-	},
-): Promise<AdminAskGroup[]> {
+	} & Pick<CursorPagination, 'limit' | 'cursor'>,
+) {
 	const { db, teamId, userId, projectId, masterKeyManager, archived, unreadOnly } = scope;
+	const { limit, cursor } = scope;
 	const rows = await db.query<
 		AskRow & {
 			unread_count: number;
@@ -241,6 +247,7 @@ export async function listAskGroups(
 			oldest_unread_at: string | null;
 			target_comment_public_id: string;
 			has_credential_request: boolean;
+			cursor_at: string;
 		}
 	>(
 		// `archived_at` is spelled as a literal predicate so each view reads its own
@@ -264,24 +271,27 @@ export async function listAskGroups(
 		      AND x.archived_at IS ${archived ? 'NOT NULL' : 'NULL'}
 		      AND ($3::uuid IS NULL OR xt.project_id = $3::uuid)
 		    GROUP BY x.task_id
-		   ${unreadOnly ? 'HAVING count(*) FILTER (WHERE x.read_at IS NULL) > 0' : ''}
-		    ORDER BY (count(*) FILTER (WHERE x.read_at IS NULL) > 0) DESC, max(x.created_at) DESC
+		   HAVING ($5::timestamptz IS NULL OR (max(x.created_at), x.task_id) < ($5::timestamptz, $6::uuid))
+		      ${unreadOnly ? 'AND count(*) FILTER (WHERE x.read_at IS NULL) > 0' : ''}
+		    ORDER BY max(x.created_at) DESC, x.task_id DESC
 		    LIMIT $4
 		 )
 		 SELECT ${ASK_COLUMNS},
 		        g.unread_count, g.total_count, g.oldest_unread_at,
 		        COALESCE(otc.public_id, tc.public_id) AS target_comment_public_id,
 		        COALESCE(g.unread_credential, tc.content_type = '${CommentContentType.CredentialRequest}')
-		          AS has_credential_request
+		          AS has_credential_request,
+		        ${cursorTimestampSql('g.newest_at')} AS cursor_at
 		   FROM grouped g
 		   JOIN admin_mentions am ON am.id = g.latest_id
 		   ${ASK_JOINS}
 		   LEFT JOIN task_comments otc ON otc.id = g.oldest_unread_comment_id
-		  ORDER BY (g.unread_count > 0) DESC, g.newest_at DESC, am.id`,
-		[teamId, userId, projectId ?? null, scope.limit ?? ASK_GROUP_LIMIT],
+		  ORDER BY g.newest_at DESC, g.task_id DESC`,
+		[teamId, userId, projectId ?? null, limit + 1, cursor?.value ?? null, cursor?.id ?? null],
 	);
-	return Promise.all(
-		rows.rows.map(async (r) => ({
+	const page = buildCursorPage(rows.rows, limit, (r) => encodeCursor(r.cursor_at, r.task_id));
+	const data: AdminAskGroup[] = await Promise.all(
+		page.data.map(async (r) => ({
 			task_id: r.task_id,
 			task_identifier: r.task_identifier,
 			task_title: r.task_title,
@@ -295,6 +305,7 @@ export async function listAskGroups(
 			latest: await toAskItem(r, masterKeyManager),
 		})),
 	);
+	return { data, meta: page.meta };
 }
 
 /** Unread asks, and the tasks that hold them. */
@@ -330,10 +341,8 @@ export async function listTaskAsks({
 	masterKeyManager: MasterKeyManager;
 } & Pick<CursorPagination, 'limit' | 'cursor'>) {
 	const rows = await db.query<AskRow & { cursor_at: string }>(
-		// The cursor keeps the column's full precision: rounded down, it would sort
-		// before the row it came from and serve that row again.
 		`SELECT ${ASK_COLUMNS},
-		        to_char(am.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+		        ${cursorTimestampSql('am.created_at')} AS cursor_at
 		   FROM admin_mentions am
 		   ${ASK_JOINS}
 		  WHERE am.task_id = $1 AND am.team_id = $2 AND am.user_id = $3

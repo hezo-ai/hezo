@@ -179,6 +179,44 @@ describe('GET /inbox/ask-groups', () => {
 		expect(listed[0].unread_count).toBe(before + extra);
 	});
 
+	it('pages through every card, each once, read and unread alike', async () => {
+		const others = await ctx.db.query<{ id: string }>(
+			`WITH src AS (SELECT * FROM tasks WHERE id = $1), t AS (
+			   INSERT INTO tasks (team_id, project_id, number, identifier, title, assignee_id)
+			   SELECT src.team_id, src.project_id, 9000 + n, 'PAGE-' || n, 'Paged task ' || n, src.assignee_id
+			     FROM src, generate_series(1, 5) n RETURNING id
+			 ), c AS (
+			   INSERT INTO task_comments (task_id, author_member_id, content_type, content)
+			   SELECT t.id, $2, 'text'::comment_content_type, '{"text":"@admin paged?"}'::jsonb
+			     FROM t RETURNING id, task_id
+			 )
+			 INSERT INTO admin_mentions (team_id, task_id, comment_id, user_id, created_at, read_at)
+			 SELECT $3, c.task_id, c.id, $4, '2026-01-01T00:00:00.000123Z',
+			        CASE WHEN row_number() OVER () % 2 = 0 THEN now() END
+			   FROM c RETURNING task_id AS id`,
+			[taskId, captainId, teamId, adminUserId],
+		);
+		const read = async (query: string) =>
+			ctx.app.request(`/api/projects/${projectSlug}/inbox/ask-groups?${query}`, {
+				headers: authHeader(ctx.token),
+			});
+		const seen: string[] = [];
+		let cursor: string | null = '';
+		for (let page = 0; cursor !== null && page < 10; page++) {
+			const res = await read(`limit=2&cursor=${encodeURIComponent(cursor)}`);
+			const body: { data: AdminAskGroup[]; meta: { next_cursor: string | null } } =
+				await res.json();
+			seen.push(...body.data.map((g) => g.task_id));
+			cursor = body.meta.next_cursor;
+		}
+		expect(seen).toHaveLength(6);
+		expect(new Set(seen)).toEqual(new Set([taskId, ...others.rows.map((r) => r.id)]));
+		expect((await read('cursor=nonsense')).status).toBe(400);
+		await ctx.db.query('DELETE FROM tasks WHERE id = ANY($1::uuid[])', [
+			others.rows.map((r) => r.id),
+		]);
+	});
+
 	it('archived=true groups only archived asks', async () => {
 		await insertMention(await insertComment('archived mention'), { archived: true, read: true });
 		const archived = await groups('?archived=true');

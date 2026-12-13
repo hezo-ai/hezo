@@ -7173,7 +7173,9 @@ a pool member the pool has given up on - reaches every project page through
 `admin_mentions` in SQL, so a card's counts hold however many asks its task carries, and it serves
 both `GET .../inbox/ask-groups?archived=` and `GET .../inbox/needs-you`. A group counts every ask in
 its view (`unread_count`, `total_count`) and carries one whole ask: the newest unseen one, or the
-newest of all once everything is seen. A card opens the oldest unseen ask. `buildAskLine` shows the
+newest of all once everything is seen. A card opens the oldest unseen ask. The cards and a task's
+asks both page with a keyset cursor, and the dashboard reads them to the end, because it searches,
+sorts and numbers them itself. `buildAskLine` shows the
 sentence that asks, and falls back to the start of the summary. `/inbox/count`, the badge, counts
 cards (tasks with an unseen ask, plus pending approvals), not asks.
 

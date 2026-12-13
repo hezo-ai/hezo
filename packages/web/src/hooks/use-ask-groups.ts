@@ -4,13 +4,38 @@ import { api, nextCursorPageParam } from '../lib/api';
 import { queryClient } from '../lib/query-client';
 import { queryKeys } from '../lib/query-keys';
 
+/** Rows fetched per request. Most lists of asks fit in one. */
+const ASKS_PAGE = 200;
+
+/**
+ * A list of asks read to its end. The inbox searches, sorts and filters its cards
+ * here, and the thread numbers its asks, so both need the whole list.
+ */
+async function fetchAllPages<TItem>(
+	path: string,
+	params: Record<string, string> = {},
+): Promise<TItem[]> {
+	const items: TItem[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await api.getCursorPaginated<TItem>(path, {
+			...params,
+			limit: String(ASKS_PAGE),
+			cursor,
+		});
+		items.push(...page.data);
+		cursor = nextCursorPageParam(page);
+	} while (cursor);
+	return items;
+}
+
 /** One card per task that has asked the admin something, across the given projects. */
 export function useAskGroups(projectSlugs: string[], { archived = false } = {}) {
 	return useQueries({
 		queries: projectSlugs.map((slug) => ({
 			queryKey: queryKeys.projects.askGroupsFiltered(slug, { archived }),
 			queryFn: () =>
-				api.get<AdminAskGroup[]>(`/api/projects/${slug}/inbox/ask-groups`, {
+				fetchAllPages<AdminAskGroup>(`/api/projects/${slug}/inbox/ask-groups`, {
 					archived: String(archived),
 				}),
 			staleTime: 0,
@@ -22,29 +47,12 @@ export function useAskGroups(projectSlugs: string[], { archived = false } = {}) 
 	});
 }
 
-/** Asks fetched per request. Few tasks hold more than one page. */
-const TASK_ASKS_PAGE = 200;
-
-/** Every unread ask on a task. The thread numbers them all, so it needs the whole list. */
-async function fetchTaskAsks(projectSlug: string, taskId: string): Promise<AdminMentionItem[]> {
-	const asks: AdminMentionItem[] = [];
-	let cursor: string | undefined;
-	do {
-		const page = await api.getCursorPaginated<AdminMentionItem>(
-			`/api/projects/${projectSlug}/tasks/${taskId}/asks`,
-			{ limit: String(TASK_ASKS_PAGE), cursor },
-		);
-		asks.push(...page.data);
-		cursor = nextCursorPageParam(page);
-	} while (cursor);
-	return asks;
-}
-
 /** The asks on one task the admin has not viewed yet, oldest first. */
 export function useTaskAsks(projectSlug: string, taskId: string) {
 	return useQuery({
 		queryKey: queryKeys.projects.taskAsks(projectSlug, taskId),
-		queryFn: () => fetchTaskAsks(projectSlug, taskId),
+		queryFn: () =>
+			fetchAllPages<AdminMentionItem>(`/api/projects/${projectSlug}/tasks/${taskId}/asks`),
 		// Each visit numbers the asks it begins with, so it reads them afresh.
 		staleTime: 0,
 	});
