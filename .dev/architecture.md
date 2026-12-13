@@ -345,8 +345,8 @@ closes a task in favour of another open one in the same project. `supersedeTask`
 project or open sub-tasks, then in one transaction cancels the task, sets
 `tasks.superseded_by_task_id`, archives its unseen `admin_mentions` (`archiveTaskMentions`), and
 **moves every open task that waits on it to the replacement**: a plain cancel would release them
-before the work that replaces it is done. A task the replacement cannot finish before - it waits on
-that task, or that task is nested under it - is released instead of deadlocked, and the
+before the work that replaces it is done. A task the replacement itself needs finished first,
+through any chain of blockers and sub-tasks, is released instead of deadlocked, and the
 `superseded_by` comment names it. The replacement gets a `supersedes` comment and no wakeup. The
 link belongs to a cancelled task only: `supersededLinkSets` clears it on any other status write, so
 re-opening a task drops it. What follows a person's status change (automations, run termination,

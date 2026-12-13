@@ -211,6 +211,22 @@ describe('superseding a task', () => {
 		);
 	});
 
+	it('lets a task go when the replacement waits for its parent to finish', async () => {
+		const old = await createTask('Choose the printer');
+		const replacement = await createTask('Choose a local printer');
+		const parent = await createTask('Make the booklet');
+		const child = await createTask('Print the booklet', { parent_task_id: parent.id });
+		await waitOn(replacement, parent);
+		await waitOn(child, old);
+
+		expect((await supersede(old, replacement.id)).status).toBe(200);
+
+		expect(await blockersOf(child)).toEqual([]);
+		expect(await blockersOf(replacement)).toEqual([parent.identifier]);
+		const [note] = await systemNotes(old, 'superseded_by');
+		expect(note.released).toEqual([child.identifier]);
+	});
+
 	it('stops the run in progress and wakes the parent', async () => {
 		const parent = await createTask('Launch the shop');
 		const old = await createTask('Build the old checkout', { parent_task_id: parent.id });

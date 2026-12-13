@@ -196,6 +196,40 @@ describe('GET /tasks/:taskId/asks', () => {
 		});
 		expect(res.status).toBe(404);
 	});
+
+	it('pages through every unread ask, each once, however close together they were made', async () => {
+		await ctx.db.query('DELETE FROM admin_mentions');
+		// Some share an instant and the rest are microseconds apart, so a cursor
+		// that lost precision would repeat or skip some.
+		for (let i = 0; i < 7; i++) {
+			const id = await insertMention(await insertComment(`@admin ask ${i}`));
+			await ctx.db.query(
+				`UPDATE admin_mentions
+				    SET created_at = '2026-01-01T00:00:00.123Z'::timestamptz + $2 * interval '1 microsecond'
+				  WHERE id = $1`,
+				[id, Math.floor(i / 2)],
+			);
+		}
+		const read = async (query: string) => {
+			const res = await ctx.app.request(
+				`/api/projects/${projectSlug}/tasks/${taskId}/asks?${query}`,
+				{ headers: authHeader(ctx.token) },
+			);
+			return { status: res.status, body: await res.json() };
+		};
+		const seen: string[] = [];
+		let cursor: string | null = '';
+		for (let page = 0; cursor !== null && page < 10; page++) {
+			const { body } = await read(`limit=2&cursor=${encodeURIComponent(cursor)}`);
+			seen.push(...body.data.map((ask: { id: string }) => ask.id));
+			cursor = body.meta.next_cursor;
+			expect(body.meta.has_more).toBe(cursor !== null);
+		}
+		const all = (await read('limit=50')).body.data.map((ask: { id: string }) => ask.id);
+		expect(all).toHaveLength(7);
+		expect(seen).toEqual(all);
+		expect((await read('cursor=nonsense')).status).toBe(400);
+	});
 });
 
 describe('buildAskLine', () => {

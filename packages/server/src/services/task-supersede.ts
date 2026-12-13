@@ -2,7 +2,7 @@ import { type AuditActorType, TaskStatus, TERMINAL_TASK_STATUSES, wsRoom } from 
 import type { Db } from '../db/database';
 import type { DomainEventBus } from '../events/bus';
 import { broadcastRowChange } from '../lib/broadcast';
-import { reconcileBlockedStatus, wakeIfReady, wouldCreateCycle } from '../lib/dependencies';
+import { reconcileBlockedStatus, wakeIfReady } from '../lib/dependencies';
 import { assertChildrenAllClosed } from '../lib/task-relationships';
 import { logger } from '../logger';
 import { archiveTaskMentions } from './inbox-archive';
@@ -54,15 +54,24 @@ async function lockEnds(db: Db, teamId: string, ids: string[]): Promise<Map<stri
 	return new Map(r.rows.map((row) => [row.id, row]));
 }
 
-/** Every task nested under `taskId`, at any depth. */
-async function tasksUnder(db: Db, taskId: string): Promise<Set<string>> {
+/**
+ * `taskId` and every task that has to close before it can: what it waits on, its
+ * sub-tasks, and all that each of those needs in turn.
+ */
+async function neededToFinish(db: Db, taskId: string): Promise<Set<string>> {
 	const r = await db.query<{ id: string }>(
-		`WITH RECURSIVE below AS (
-		   SELECT id FROM tasks WHERE parent_task_id = $1
+		`WITH RECURSIVE needed AS (
+		   SELECT $1::uuid AS id
 		   UNION
-		   SELECT t.id FROM tasks t JOIN below b ON t.parent_task_id = b.id
+		   SELECT next.id
+		     FROM needed n
+		     CROSS JOIN LATERAL (
+		       SELECT blocked_by_task_id AS id FROM task_dependencies WHERE task_id = n.id
+		       UNION ALL
+		       SELECT id FROM tasks WHERE parent_task_id = n.id
+		     ) next
 		 )
-		 SELECT id FROM below`,
+		 SELECT id FROM needed`,
 		[taskId],
 	);
 	return new Set(r.rows.map((row) => row.id));
@@ -71,9 +80,8 @@ async function tasksUnder(db: Db, taskId: string): Promise<Set<string>> {
 /**
  * Point every open task that waits on `fromId` at `toId` instead. Cancelling
  * `fromId` would otherwise release them before the work that replaces it is
- * done. A task `toId` cannot finish before - it waits on that task itself, or
- * that task is nested under it - is let go rather than deadlocked, and returned
- * apart.
+ * done. A task that `toId` itself needs finished first is let go rather than
+ * deadlocked, and returned apart.
  */
 async function moveWaitingTasks(
 	db: Db,
@@ -87,23 +95,18 @@ async function moveWaitingTasks(
 		 RETURNING t.id, t.identifier`,
 		[fromId, TERMINAL_TASK_STATUSES],
 	);
-	const moved: WaitingTask[] = [];
-	const released: WaitingTask[] = [];
-	if (waiting.rows.length === 0) return { moved, released };
-	const nested = await tasksUnder(db, toId);
-	// One at a time: each new edge can be what makes the next one a loop.
-	for (const task of waiting.rows) {
-		if (nested.has(task.id) || (await wouldCreateCycle(db, task.id, toId))) {
-			released.push(task);
-			continue;
-		}
-		await db.query(
-			`INSERT INTO task_dependencies (task_id, blocked_by_task_id) VALUES ($1, $2)
-			 ON CONFLICT DO NOTHING`,
-			[task.id, toId],
-		);
-		moved.push(task);
-	}
+	if (waiting.rows.length === 0) return { moved: [], released: [] };
+	// Read once for all of them: a task that now waits on `toId` adds nothing to
+	// what `toId` needs.
+	const needed = await neededToFinish(db, toId);
+	const moved = waiting.rows.filter((task) => !needed.has(task.id));
+	const released = waiting.rows.filter((task) => needed.has(task.id));
+	await db.query(
+		`INSERT INTO task_dependencies (task_id, blocked_by_task_id)
+		 SELECT unnest($1::uuid[]), $2
+		 ON CONFLICT DO NOTHING`,
+		[moved.map((task) => task.id), toId],
+	);
 	return { moved, released };
 }
 

@@ -11,6 +11,7 @@ import type { Db } from '../db/database';
 import { agentDisplayNameSql } from '../lib/agent-identity';
 import { signAuthorIconUrl } from '../lib/entity-icon-urls';
 import { findAdminAsk } from '../lib/mentions';
+import { buildCursorPage, type CursorPagination, encodeCursor } from '../lib/pagination';
 
 const SNIPPET_MAX_LEN = 180;
 /**
@@ -22,8 +23,6 @@ const SNIPPET_SCAN_LIMIT = 4000;
 
 /** Cards one inbox read returns. Unread groups sort first, so the cut falls on read ones. */
 const ASK_GROUP_LIMIT = 200;
-/** Asks the open task lists. Past this many, the oldest are the ones shown. */
-const TASK_ASK_LIMIT = 100;
 
 /**
  * The one line of prose an inbox row shows. Comment bodies are Markdown, so the
@@ -317,26 +316,36 @@ export async function countUnreadAsks({
 	return result.rows[0] ?? { task_count: 0, ask_count: 0 };
 }
 
-/** The admin's unread asks on one task, oldest first. */
+/** A page of the admin's unread asks on one task, oldest first. */
 export async function listTaskAsks({
 	db,
 	teamId,
 	userId,
 	taskId,
 	masterKeyManager,
+	limit,
+	cursor,
 }: AskScope & {
 	taskId: string;
 	masterKeyManager: MasterKeyManager;
-}): Promise<AdminMentionItem[]> {
-	const rows = await db.query<AskRow>(
-		`SELECT ${ASK_COLUMNS}
+} & Pick<CursorPagination, 'limit' | 'cursor'>) {
+	const rows = await db.query<AskRow & { cursor_at: string }>(
+		// The cursor keeps the column's full precision: rounded down, it would sort
+		// before the row it came from and serve that row again.
+		`SELECT ${ASK_COLUMNS},
+		        to_char(am.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
 		   FROM admin_mentions am
 		   ${ASK_JOINS}
 		  WHERE am.task_id = $1 AND am.team_id = $2 AND am.user_id = $3
 		    AND am.read_at IS NULL AND am.archived_at IS NULL
+		    AND ($5::timestamptz IS NULL OR (am.created_at, am.id) > ($5::timestamptz, $6::uuid))
 		  ORDER BY am.created_at, am.id
 		  LIMIT $4`,
-		[taskId, teamId, userId, TASK_ASK_LIMIT],
+		[taskId, teamId, userId, limit + 1, cursor?.value ?? null, cursor?.id ?? null],
 	);
-	return Promise.all(rows.rows.map((r) => toAskItem(r, masterKeyManager)));
+	const page = buildCursorPage(rows.rows, limit, (r) => encodeCursor(r.cursor_at, r.id));
+	return {
+		data: await Promise.all(page.data.map((r) => toAskItem(r, masterKeyManager))),
+		meta: page.meta,
+	};
 }

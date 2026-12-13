@@ -1,6 +1,6 @@
 import type { AdminAskGroup, AdminMentionItem, ProjectNeedsYou } from '@hezo/shared';
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
-import { api } from '../lib/api';
+import { api, nextCursorPageParam } from '../lib/api';
 import { queryClient } from '../lib/query-client';
 import { queryKeys } from '../lib/query-keys';
 
@@ -22,11 +22,29 @@ export function useAskGroups(projectSlugs: string[], { archived = false } = {}) 
 	});
 }
 
+/** Asks fetched per request. Few tasks hold more than one page. */
+const TASK_ASKS_PAGE = 200;
+
+/** Every unread ask on a task. The thread numbers them all, so it needs the whole list. */
+async function fetchTaskAsks(projectSlug: string, taskId: string): Promise<AdminMentionItem[]> {
+	const asks: AdminMentionItem[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await api.getCursorPaginated<AdminMentionItem>(
+			`/api/projects/${projectSlug}/tasks/${taskId}/asks`,
+			{ limit: String(TASK_ASKS_PAGE), cursor },
+		);
+		asks.push(...page.data);
+		cursor = nextCursorPageParam(page);
+	} while (cursor);
+	return asks;
+}
+
 /** The asks on one task the admin has not viewed yet, oldest first. */
 export function useTaskAsks(projectSlug: string, taskId: string) {
 	return useQuery({
 		queryKey: queryKeys.projects.taskAsks(projectSlug, taskId),
-		queryFn: () => api.get<AdminMentionItem[]>(`/api/projects/${projectSlug}/tasks/${taskId}/asks`),
+		queryFn: () => fetchTaskAsks(projectSlug, taskId),
 		// Each visit numbers the asks it begins with, so it reads them afresh.
 		staleTime: 0,
 	});

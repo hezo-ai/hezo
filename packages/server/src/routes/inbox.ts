@@ -9,6 +9,7 @@ import {
 import { Hono } from 'hono';
 import { agentDisplayNameSql } from '../lib/agent-identity';
 import { broadcastChange } from '../lib/broadcast';
+import { parseCursorPagination } from '../lib/pagination';
 import { resolveTaskId } from '../lib/resolve';
 import { err, ok } from '../lib/response';
 import type { Env } from '../lib/types';
@@ -42,17 +43,21 @@ inboxRoutes.get('/projects/:projectId/tasks/:taskId/asks', async (c) => {
 	if (auth.type !== AuthType.Admin) {
 		return err(c, 'FORBIDDEN', 'Only the admin have an inbox', 403);
 	}
+	const { limit, cursor, invalidCursor } = parseCursorPagination(c);
+	if (invalidCursor) return err(c, 'INVALID_REQUEST', 'Malformed cursor', 400);
 	const db = c.get('db');
 	const taskId = await resolveTaskId(db, teamId, c.req.param('taskId'));
 	if (!taskId) return err(c, 'NOT_FOUND', 'Task not found', 404);
-	const asks = await listTaskAsks({
+	const page = await listTaskAsks({
 		db,
 		teamId,
 		userId: auth.userId,
 		taskId,
 		masterKeyManager: c.get('masterKeyManager'),
+		limit,
+		cursor,
 	});
-	return ok(c, asks);
+	return c.json(page);
 });
 
 /** The badge: the number of unread cards the inbox shows, not the asks inside them. */
