@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} è in pausa: il budget giornaliero di ore del progetto di {limit} è esaurito ({used} usate). Un proprietario dell'istanza può alzarlo per farlo ripartire prima della fine del giorno.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} è in pausa: il budget mensile di ore del progetto di {limit} è esaurito ({used} usate). Un proprietario dell'istanza può alzarlo per farlo ripartire prima della fine del mese.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} è in pausa: il budget settimanale di ore del progetto di {limit} è esaurito ({used} usate). Un proprietario dell'istanza può alzarlo per farlo ripartire prima della fine della settimana.",
+	"comment.coachReview": "Revisione del Coach. Le risposte vanno al team che lavora a questa attività.",
 	"comment.copy": "Copia commento",
 	"comment.credentialModel.lineNeedsChoice": "Per {name} ({provider}) va scelto un modello",
 	"comment.credentialModel.runs": "{name} ({provider}) usa {model}",

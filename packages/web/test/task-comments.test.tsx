@@ -838,3 +838,52 @@ test('a comment over the length cap shows why and cannot be sent', async () => {
 	expect((await findByTestId('comment-too-long')).textContent).toContain('The limit is');
 	expect((getByRole('button', { name: /^Comment/ }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("a Coach review note reads apart, and a reply to it wakes the task's agent", async () => {
+	const seeded = { projectSlug: '', taskId: '', assigneeTitle: '', coachTitle: '' };
+	const { findByText, findByTestId, findAllByTestId, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Coach Note Project' });
+			const task = await seedTask(ws, project, { title: 'Coach Note Task' });
+			const coach = ws.agents.find((a) => a.slug === 'coach');
+			if (!coach) throw new Error('the project roster has no Coach');
+			await seedComment(ws, task, 'Two tasks keep asking for one decision.', {
+				authorMemberId: coach.id,
+			});
+			await seedComment(ws, task, 'Work update from the assignee.', {
+				authorMemberId: ws.agents[0].id,
+			});
+			seeded.projectSlug = project.slug;
+			seeded.taskId = task.identifier.toLowerCase();
+			seeded.assigneeTitle = ws.agents[0].title;
+			seeded.coachTitle = coach.title;
+		},
+	});
+	await router.navigate({
+		to: '/projects/$projectId/tasks/$taskId',
+		params: { projectId: seeded.projectSlug, taskId: seeded.taskId },
+	});
+
+	const noteBody = await findByText('Two tasks keep asking for one decision.');
+	const workBody = await findByText('Work update from the assignee.');
+	const note = noteBody.closest('[data-testid="comment-item"]') as HTMLElement;
+	const work = workBody.closest('[data-testid="comment-item"]') as HTMLElement;
+	expect(note.dataset.coachReview).toBe('true');
+	expect(note.querySelector('[data-testid="coach-review-label"]')?.textContent).toBe(
+		'Coach review. Replies go to the team working on this task.',
+	);
+	expect(work.dataset.coachReview).toBeUndefined();
+	expect(work.querySelector('[data-testid="coach-review-label"]')).toBeNull();
+
+	const userMod = await import('@testing-library/user-event');
+	const user = userMod.default.setup({ delay: null });
+	await user.click(note.querySelector('[data-testid="comment-reply"]') as HTMLElement);
+	await findByTestId('reply-indicator');
+
+	// The reply wakes the agent assigned to the task, not the Coach.
+	const pills = (await findAllByTestId('wake-pill')).map((p) => p.textContent);
+	expect(pills).toEqual([seeded.assigneeTitle]);
+	expect(pills).not.toContain(seeded.coachTitle);
+});

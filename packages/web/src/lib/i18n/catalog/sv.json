@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} är pausad: projektets dagliga timbudget på {limit} är slut ({used} använda). En ägare av instansen kan höja den för att låta agenten arbeta igen före dagens slut.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} är pausad: projektets månatliga timbudget på {limit} är slut ({used} använda). En ägare av instansen kan höja den för att låta agenten arbeta igen före månadens slut.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} är pausad: projektets veckovisa timbudget på {limit} är slut ({used} använda). En ägare av instansen kan höja den för att låta agenten arbeta igen före veckans slut.",
+	"comment.coachReview": "Granskning från Coach. Svar går till teamet som arbetar med den här uppgiften.",
 	"comment.copy": "Kopiera kommentar",
 	"comment.credentialModel.lineNeedsChoice": "En modell måste väljas för {name} ({provider})",
 	"comment.credentialModel.runs": "{name} ({provider}) använder {model}",

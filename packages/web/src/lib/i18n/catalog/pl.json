@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} jest wstrzymany: wyczerpał się dzienny budżet godzin projektu {limit} (zużyto {used}). Właściciel instancji może go podnieść, aby wznowić pracę przed końcem dnia.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} jest wstrzymany: wyczerpał się miesięczny budżet godzin projektu {limit} (zużyto {used}). Właściciel instancji może go podnieść, aby wznowić pracę przed końcem miesiąca.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} jest wstrzymany: wyczerpał się tygodniowy budżet godzin projektu {limit} (zużyto {used}). Właściciel instancji może go podnieść, aby wznowić pracę przed końcem tygodnia.",
+	"comment.coachReview": "Recenzja od Coach. Odpowiedzi trafiają do zespołu, który pracuje nad tym zadaniem.",
 	"comment.copy": "Kopiuj komentarz",
 	"comment.credentialModel.lineNeedsChoice": "Dla {name} ({provider}) trzeba wybrać model",
 	"comment.credentialModel.runs": "{name} ({provider}) używa {model}",

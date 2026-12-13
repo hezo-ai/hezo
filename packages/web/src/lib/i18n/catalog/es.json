@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} está en pausa: se agotó el presupuesto diario de horas del proyecto de {limit} ({used} usadas). Un propietario de la instancia puede subirlo para que vuelva a trabajar antes de que acabe el día.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} está en pausa: se agotó el presupuesto mensual de horas del proyecto de {limit} ({used} usadas). Un propietario de la instancia puede subirlo para que vuelva a trabajar antes de que acabe el mes.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} está en pausa: se agotó el presupuesto semanal de horas del proyecto de {limit} ({used} usadas). Un propietario de la instancia puede subirlo para que vuelva a trabajar antes de que acabe la semana.",
+	"comment.coachReview": "Revisión del Coach. Las respuestas van al equipo que trabaja en esta tarea.",
 	"comment.copy": "Copiar comentario",
 	"comment.credentialModel.lineNeedsChoice": "A {name} ({provider}) le falta elegir un modelo",
 	"comment.credentialModel.runs": "{name} ({provider}) usa {model}",

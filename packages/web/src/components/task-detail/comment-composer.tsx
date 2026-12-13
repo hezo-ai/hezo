@@ -1,6 +1,7 @@
 import {
 	ADMIN_MENTION_SLUG,
 	type AgentEffort,
+	CAPTAIN_AGENT_SLUG,
 	COMMENT_TEXT_MAX_CHARS,
 	commentHasContent,
 	commentTextFits,
@@ -95,7 +96,8 @@ export function CommentComposer({
 	}, [expanded, commentTextareaRef]);
 
 	// Replying to an agent's comment wakes that agent (WakeupSource.Reply) even
-	// without an explicit `@`-mention, so it joins the wake preview below.
+	// without an explicit `@`-mention, so it joins the wake preview below - except
+	// a Coach review note, whose reply wakes the agent doing the task instead.
 	const replyingToAgent = replyTarget?.author_type === 'agent';
 
 	const { data: agents } = useAgents(projectId);
@@ -127,14 +129,21 @@ export function CommentComposer({
 			const a = bySlug.get(slug);
 			if (a) picked.set(a.id, { id: a.id, name: agentDisplayName(a) });
 		}
-		if (replyingToAgent && replyTarget) {
+		if (replyingToAgent && replyTarget?.coach_review) {
+			// A reply to a Coach review note goes to the work: the task's assigned
+			// agent, else the team's Captain. The Coach wakes only if mentioned.
+			const target =
+				(task.assignee_id ? roster.find((r) => r.id === task.assignee_id) : undefined) ??
+				roster.find((r) => r.slug === CAPTAIN_AGENT_SLUG && !r.is_instance);
+			if (target) picked.set(target.id, { id: target.id, name: agentDisplayName(target) });
+		} else if (replyingToAgent && replyTarget) {
 			const replyId = replyTarget.author_member_id;
 			const a = replyId ? roster.find((r) => r.id === replyId) : undefined;
 			const id = a?.id ?? replyId ?? `reply:${replyTarget.id}`;
 			picked.set(id, { id, name: a ? agentDisplayName(a) : replyTarget.author_name });
 		}
 		return Array.from(picked.values());
-	}, [agents, commentText, replyingToAgent, replyTarget]);
+	}, [agents, commentText, replyingToAgent, replyTarget, task.assignee_id]);
 
 	async function handleComment(e: React.FormEvent) {
 		e.preventDefault();

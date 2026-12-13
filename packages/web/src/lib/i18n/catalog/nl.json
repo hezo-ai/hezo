@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} is gepauzeerd: het dagelijkse urenbudget van het project van {limit} is op ({used} gebruikt). Een eigenaar van de instantie kan het verhogen om de agent voor het einde van de dag weer te laten werken.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} is gepauzeerd: het maandelijkse urenbudget van het project van {limit} is op ({used} gebruikt). Een eigenaar van de instantie kan het verhogen om de agent voor het einde van de maand weer te laten werken.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} is gepauzeerd: het wekelijkse urenbudget van het project van {limit} is op ({used} gebruikt). Een eigenaar van de instantie kan het verhogen om de agent voor het einde van de week weer te laten werken.",
+	"comment.coachReview": "Review van de Coach. Antwoorden gaan naar het team dat aan deze taak werkt.",
 	"comment.copy": "Reactie kopiëren",
 	"comment.credentialModel.lineNeedsChoice": "Voor {name} ({provider}) moet nog een model worden gekozen",
 	"comment.credentialModel.runs": "{name} ({provider}) gebruikt {model}",

@@ -1,5 +1,5 @@
 import { CommentContentType } from '@hezo/shared';
-import { Check, Copy, CornerDownRight, Reply } from 'lucide-react';
+import { Check, ClipboardCheck, Copy, CornerDownRight, Reply } from 'lucide-react';
 import type { Agent } from '../../hooks/use-agents';
 import {
 	type Comment,
@@ -167,6 +167,9 @@ export function CommentRow({
 	const parent = c.parent_comment_id
 		? comments.find((x) => x.id === c.parent_comment_id)
 		: undefined;
+	// A Coach review note is about how the task is going, not part of the work, so
+	// it reads apart from the thread. The server decides which rows qualify.
+	const coachReview = c.coach_review === true;
 
 	return (
 		<div
@@ -176,6 +179,7 @@ export function CommentRow({
 			className={`flex gap-2.5 scroll-mt-20 pb-4 ${isHighlighted ? 'rounded-md ring-2 ring-info/60 transition-shadow' : ''}`}
 			data-testid="comment-item"
 			data-comment-highlighted={isHighlighted ? 'true' : undefined}
+			data-coach-review={coachReview ? 'true' : undefined}
 			{...(isPendingSetupRepo ? { 'data-setup-repo-anchor': '' } : {})}
 		>
 			{authorAgent ? (
@@ -198,8 +202,12 @@ export function CommentRow({
 			) : (
 				<Avatar initials={authorName.slice(0, 2)} size="sm" imageUrl={c.author_icon_url} />
 			)}
-			<div className="flex-1 min-w-0 rounded-md border border-border bg-surface overflow-hidden">
-				<div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-surface-3">
+			<div
+				className={`flex-1 min-w-0 rounded-md border bg-surface overflow-hidden ${coachReview ? 'border-dashed border-purple-soft-fg/40' : 'border-border'}`}
+			>
+				<div
+					className={`flex items-center gap-2 px-3 py-2 border-b ${coachReview ? 'border-purple-soft-fg/20 bg-purple-soft' : 'border-border bg-surface-3'}`}
+				>
 					{authorAgent ? (
 						<AgentRef
 							agent={authorAgent}
@@ -236,6 +244,15 @@ export function CommentRow({
 					</div>
 				</div>
 				<div className="px-3 py-2.5">
+					{coachReview && (
+						<p
+							className="mb-1.5 flex items-start gap-1.5 text-[12px] text-purple-soft-fg"
+							data-testid="coach-review-label"
+						>
+							<ClipboardCheck className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden />
+							{t('comment.coachReview')}
+						</p>
+					)}
 					{bodyLoaded ? (
 						<>
 							<CommentRenderer

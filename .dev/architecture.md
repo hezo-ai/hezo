@@ -3107,8 +3107,20 @@ Work reaches an agent through the **wakeup → job-manager → agent-runner** pi
 **Wakeups.** Every trigger is an `agent_wakeup_requests` row. Sources: `heartbeat`
 (scheduled fallback tick), `timer` (recovery: orphan detector, retry), `assignment`,
 `mention`, `reply`, `comment` (a system-posted comment wake; user comments wake agents
-only by actively `@`-mentioning them, never implicitly), `credential_provided` (a human
-supplied a requested credential), `on_demand`, `automation`.
+only by actively `@`-mentioning them, never implicitly, except the two `comment` wakes below),
+`credential_provided` (a human supplied a requested credential), `on_demand`, `automation`.
+
+**A person's reply to a Coach review note goes to the work.** A Coach review note is a text
+comment the HQ Coach wrote on a task it is not assigned to (`coachReviewNoteSql`,
+`lib/coach-review.ts`, the one definition). It is about how the task is going, so a reply to it
+from a person (a user or an API key, no authoring run) wakes the task's assigned agent, or the
+team's Captain when no agent is assigned, as a `comment` wakeup carrying `coach_note_id`; the
+run's handoff quotes the reply and the note it answers. The Coach is woken only by an `@coach`
+in the reply. An agent's reply to the note keeps the ordinary `reply` wake to the Coach, and the
+team's `wake_mentioner_on_reply` switch does not apply to this path. The comment read routes and
+`list_comments`/`get_comment` return `coach_review` on each row, the dashboard draws those rows
+apart, and the run prompt's thread block labels them `Coach review`. The other implicit `comment`
+wake is `resumeHeldTaskOnAdminReply`, below.
 Event-based triggers wake agents immediately; scheduled heartbeats are the idle-agent
 fallback. A scheduled heartbeat that fires but finds no actionable task is a no-op that
 still **advances `last_heartbeat_at`** (the same field a completed run stamps), so the

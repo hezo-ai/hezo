@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} is paused: the project's daily hours budget of {limit} is used up ({used} used). An instance owner can raise it to let the agent run again before the day ends.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} is paused: the project's monthly hours budget of {limit} is used up ({used} used). An instance owner can raise it to let the agent run again before the month ends.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} is paused: the project's weekly hours budget of {limit} is used up ({used} used). An instance owner can raise it to let the agent run again before the week ends.",
+	"comment.coachReview": "Coach review. Replies go to the team working on this task.",
 	"comment.copy": "Copy comment",
 	"comment.credentialModel.lineNeedsChoice": "{name} ({provider}) needs a model chosen",
 	"comment.credentialModel.runs": "{name} ({provider}) runs {model}",

@@ -15,6 +15,7 @@ import type { MasterKeyManager } from '../crypto/master-key';
 import { agentDisplayNameSql } from '../lib/agent-identity';
 import { signAssetUrl } from '../lib/asset-urls';
 import { broadcastChange, broadcastCommentFamilyChange } from '../lib/broadcast';
+import { coachReviewNoteSql } from '../lib/coach-review';
 import {
 	commentCategoryPredicate,
 	commentSincePredicate,
@@ -184,7 +185,8 @@ async function getCommentsFull(
             ic.author_user_id,
             ui.updated_at AS author_user_icon_updated_at,
             ma.avatar_spec AS author_avatar_spec,
-            ic.parent_comment_id
+            ic.parent_comment_id,
+            ${coachReviewNoteSql('ic', '(SELECT st.assignee_id FROM tasks st WHERE st.id = ic.task_id)')} AS coach_review
      FROM task_comments ic
      LEFT JOIN members m ON m.id = ic.author_member_id
      LEFT JOIN member_agents ma ON ma.id = ic.author_member_id
@@ -264,6 +266,7 @@ async function getCommentSkeletons(
             ui.updated_at AS author_user_icon_updated_at,
             ma.avatar_spec AS author_avatar_spec,
             ic.parent_comment_id,
+            ${coachReviewNoteSql('ic', '(SELECT st.assignee_id FROM tasks st WHERE st.id = ic.task_id)')} AS coach_review,
             ${VISIBLE_TEXT_LENGTH_SQL} AS text_length,
             COALESCE(att.n, 0) AS attachment_count
      FROM task_comments ic
