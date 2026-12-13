@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent}이(가) 일시 중지되었어요. 프로젝트의 일간 시간 예산 {limit}을(를) 모두 사용했어요({used} 사용). 인스턴스 소유자가 예산을 올리면 오늘이 끝나기 전에 다시 실행할 수 있어요.",
 	"comment.budgetPaused.projectHours.monthly": "{agent}이(가) 일시 중지되었어요. 프로젝트의 월간 시간 예산 {limit}을(를) 모두 사용했어요({used} 사용). 인스턴스 소유자가 예산을 올리면 이번 달이 끝나기 전에 다시 실행할 수 있어요.",
 	"comment.budgetPaused.projectHours.weekly": "{agent}이(가) 일시 중지되었어요. 프로젝트의 주간 시간 예산 {limit}을(를) 모두 사용했어요({used} 사용). 인스턴스 소유자가 예산을 올리면 이번 주가 끝나기 전에 다시 실행할 수 있어요.",
+	"comment.coachReview": "Coach 리뷰예요. 답글은 이 작업을 맡은 팀에 전달돼요.",
 	"comment.copy": "댓글 복사",
 	"comment.credentialModel.lineNeedsChoice": "{name} ({provider})의 모델을 선택해야 합니다",
 	"comment.credentialModel.runs": "{name} ({provider})는 {model}을(를) 사용합니다",

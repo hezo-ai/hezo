@@ -4,7 +4,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterKeyManager } from '../src/crypto/master-key';
 import type { Db } from '../src/db/database';
 import type { Env } from '../src/lib/types';
-import { fireCommentWakeups, resumeHeldTaskOnAdminReply } from '../src/services/comment-wakeups';
+import {
+	buildTaskPrompt,
+	loadCommentHistory,
+	loadCommentWakeContext,
+	RECENT_COMMENTS_LIMIT,
+} from '../src/services/agent-runner';
+import {
+	COACH_NOTE_ID_PAYLOAD_KEY,
+	fireCommentWakeups,
+	resumeHeldTaskOnAdminReply,
+} from '../src/services/comment-wakeups';
 import { safeClose } from './helpers';
 import {
 	authHeader,
@@ -12,6 +22,7 @@ import {
 	createTestProject,
 	createTestTeam,
 	instanceCeoId,
+	instanceCoachId,
 	mintAgentToken,
 } from './helpers/app';
 
@@ -50,7 +61,7 @@ async function wakeupsForComment(commentId: string): Promise<WakeupRow[]> {
 // Inserts a task directly so no side-effect wakeups fire (the REST
 // create-task path queues an assignment wakeup that would coalesce with
 // the comment wakeups we're trying to observe).
-async function insertTask(assigneeId: string, title: string): Promise<string> {
+async function insertTask(assigneeId: string | null, title: string): Promise<string> {
 	const meta = await db.query<{ task_prefix: string; number: number }>(
 		`SELECT p.task_prefix, next_project_task_number(p.id) AS number
 		 FROM projects p WHERE p.id = $1`,
@@ -776,5 +787,258 @@ describe('resumeHeldTaskOnAdminReply', () => {
 			[architectId, taskId],
 		);
 		expect(wakeups.rows.length).toBe(1);
+	});
+});
+
+describe("a person's reply to a Coach review note goes to the team", () => {
+	let coachId: string;
+
+	async function insertCommentBy(taskId: string, authorMemberId: string, text: string) {
+		const res = await db.query<{ id: string }>(
+			`INSERT INTO task_comments (task_id, author_member_id, content_type, content)
+			 VALUES ($1, $2, 'text'::comment_content_type, $3::jsonb)
+			 RETURNING id`,
+			[taskId, authorMemberId, JSON.stringify({ text })],
+		);
+		return res.rows[0].id;
+	}
+
+	async function adminReply(taskId: string, text: string, parentId: string): Promise<string> {
+		const res = await app.request(`/api/projects/${projectSlug}/tasks/${taskId}/comments`, {
+			method: 'POST',
+			headers: { ...authHeader(token), 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				content_type: CommentContentType.Text,
+				content: { text },
+				parent_comment_id: parentId,
+			}),
+		});
+		expect(res.status).toBe(201);
+		return (await res.json()).data.id;
+	}
+
+	beforeAll(async () => {
+		coachId = await instanceCoachId(db);
+	});
+
+	beforeEach(async () => {
+		await db.query('DELETE FROM agent_wakeup_requests');
+		await db.query('DELETE FROM heartbeat_runs');
+		await db.query('DELETE FROM task_comments');
+		await db.query(
+			`UPDATE teams SET settings = settings || '{"wake_mentioner_on_reply": true}'::jsonb WHERE id = $1`,
+			[teamId],
+		);
+	});
+
+	it('wakes the assigned agent, not the Coach, and names the note it answers', async () => {
+		const taskId = await insertTask(architectId, 'Coach note, assigned');
+		const noteId = await insertCommentBy(taskId, coachId, 'Two tasks keep asking the same thing.');
+
+		const replyId = await adminReply(taskId, 'Link straight to the homepage.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => w.member_id)).toEqual([architectId]);
+		expect(wakeups[0].source).toBe(WakeupSource.Comment);
+		expect((wakeups[0].payload as Record<string, unknown>)[COACH_NOTE_ID_PAYLOAD_KEY]).toBe(noteId);
+	});
+
+	it("wakes the team's Captain when no agent is assigned", async () => {
+		const taskId = await insertTask(null, 'Coach note, unassigned');
+		const noteId = await insertCommentBy(taskId, coachId, 'This task has no owner.');
+
+		const replyId = await adminReply(taskId, 'Please pick an owner.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => w.member_id)).toEqual([captainId]);
+		expect(wakeups[0].source).toBe(WakeupSource.Comment);
+	});
+
+	it('wakes the Coach as well only when the reply @-mentions it', async () => {
+		const taskId = await insertTask(architectId, 'Coach note, mention');
+		const noteId = await insertCommentBy(taskId, coachId, 'Plan approval is split over two tasks.');
+
+		const replyId = await adminReply(taskId, '@coach agreed, keep this one.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		const byMember = new Map(wakeups.map((w) => [w.member_id, w.source]));
+		expect(byMember.get(coachId)).toBe(WakeupSource.Mention);
+		expect(byMember.get(architectId)).toBe(WakeupSource.Comment);
+		expect(wakeups).toHaveLength(2);
+	});
+
+	it('wakes the assignee once, with the note, when the reply also @-mentions it', async () => {
+		const taskId = await insertTask(architectId, 'Coach note, assignee mention');
+		const noteId = await insertCommentBy(taskId, coachId, 'Review stalled.');
+
+		const replyId = await adminReply(taskId, '@architect please carry on.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups).toHaveLength(1);
+		expect(wakeups[0].member_id).toBe(architectId);
+		// The one wake is the one whose handoff quotes the note being answered.
+		expect(wakeups[0].source).toBe(WakeupSource.Comment);
+		expect((wakeups[0].payload as Record<string, unknown>)[COACH_NOTE_ID_PAYLOAD_KEY]).toBe(noteId);
+	});
+
+	it("folds a mention of the Captain into the note's wake on an unassigned task", async () => {
+		const taskId = await insertTask(null, 'Coach note, captain mention');
+		const noteId = await insertCommentBy(taskId, coachId, 'Nobody owns this.');
+
+		const replyId = await adminReply(taskId, '@captain please file the split.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => [w.member_id, w.source])).toEqual([
+			[captainId, WakeupSource.Comment],
+		]);
+	});
+
+	it('still wakes the assignee when the team turned reply wakes off', async () => {
+		await db.query(
+			`UPDATE teams SET settings = settings || '{"wake_mentioner_on_reply": false}'::jsonb WHERE id = $1`,
+			[teamId],
+		);
+		const taskId = await insertTask(architectId, 'Coach note, reply wakes off');
+		const noteId = await insertCommentBy(taskId, coachId, 'Looping on approval.');
+
+		const replyId = await adminReply(taskId, 'Close the review task.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => w.member_id)).toEqual([architectId]);
+	});
+
+	it('keeps the ordinary reply wake on a task the Coach is assigned to', async () => {
+		const taskId = await insertTask(coachId, 'Coach owns this');
+		const noteId = await insertCommentBy(taskId, coachId, 'Working on the review.');
+
+		const replyId = await adminReply(taskId, 'Thanks.', noteId);
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => [w.member_id, w.source])).toEqual([[coachId, WakeupSource.Reply]]);
+	});
+
+	it("keeps an agent's reply to a Coach note going to the Coach", async () => {
+		const taskId = await insertTask(architectId, 'Coach note, agent reply');
+		const noteId = await insertCommentBy(taskId, coachId, 'Why was the plan reworked twice?');
+		const { token: captainToken } = await mintAgentToken(
+			db,
+			masterKeyManager,
+			captainId,
+			teamId,
+			taskId,
+		);
+
+		const res = await app.request('/mcp', {
+			method: 'POST',
+			headers: { ...authHeader(captainToken), 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				jsonrpc: '2.0',
+				method: 'tools/call',
+				params: {
+					name: 'create_comment',
+					arguments: {
+						project: projectId,
+						task_id: taskId,
+						content: 'The spec changed mid-way.',
+						parent_comment_id: noteId,
+					},
+				},
+				id: 1,
+			}),
+		});
+		const body = (await res.json()) as { result: { content: Array<{ text: string }> } };
+		const replyId = (JSON.parse(body.result.content[0].text) as { id: string }).id;
+
+		const wakeups = await wakeupsForComment(replyId);
+		expect(wakeups.map((w) => [w.member_id, w.source])).toEqual([[coachId, WakeupSource.Reply]]);
+	});
+
+	it('flags Coach review notes on every comment read', async () => {
+		const taskId = await insertTask(architectId, 'Coach note, flags');
+		const noteId = await insertCommentBy(taskId, coachId, 'A review note.');
+		const workId = await insertCommentBy(taskId, architectId, 'Work update.');
+		const ownTaskId = await insertTask(coachId, 'Coach owns this, flags');
+		const ownId = await insertCommentBy(ownTaskId, coachId, 'Coach working its own task.');
+
+		for (const view of ['', '?view=skeleton']) {
+			const res = await app.request(
+				`/api/projects/${projectSlug}/tasks/${taskId}/comments${view}`,
+				{ headers: authHeader(token) },
+			);
+			const rows = (await res.json()).data as Array<{ id: string; coach_review: boolean }>;
+			const flag = new Map(rows.map((r) => [r.id, r.coach_review]));
+			expect(flag.get(noteId)).toBe(true);
+			expect(flag.get(workId)).toBe(false);
+		}
+
+		const { token: architectToken } = await mintAgentToken(
+			db,
+			masterKeyManager,
+			architectId,
+			teamId,
+			taskId,
+		);
+		const callTool = async (name: string, args: Record<string, unknown>) => {
+			const res = await app.request('/mcp', {
+				method: 'POST',
+				headers: { ...authHeader(architectToken), 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					jsonrpc: '2.0',
+					method: 'tools/call',
+					params: { name, arguments: { project: projectId, ...args } },
+					id: 1,
+				}),
+			});
+			const body = (await res.json()) as { result: { content: Array<{ text: string }> } };
+			return JSON.parse(body.result.content[0].text);
+		};
+		const listed = (await callTool('list_comments', { task_id: taskId })) as {
+			items: Array<{ id: string; coach_review: boolean }>;
+		};
+		const listedFlag = new Map(listed.items.map((r) => [r.id, r.coach_review]));
+		expect(listedFlag.get(noteId)).toBe(true);
+		expect(listedFlag.get(workId)).toBe(false);
+		expect((await callTool('get_comment', { comment_id: noteId })).coach_review).toBe(true);
+		expect((await callTool('get_comment', { comment_id: ownId })).coach_review).toBe(false);
+	});
+
+	it('puts the reply and the note it answers in front of the woken agent', async () => {
+		const taskId = await insertTask(architectId, 'Coach note, prompt');
+		const noteId = await insertCommentBy(taskId, coachId, 'Confirm this task holds plan approval.');
+		const replyId = await adminReply(taskId, 'Confirmed. Close the review task.', noteId);
+		const [wakeup] = await wakeupsForComment(replyId);
+
+		const wakeCtx = await loadCommentWakeContext(db, wakeup.payload as Record<string, unknown>);
+		expect(wakeCtx?.coachNote?.commentId).toBe(noteId);
+		const { comments: recent } = await loadCommentHistory(
+			db,
+			taskId,
+			masterKeyManager,
+			'http://127.0.0.1:47081',
+			{ limit: RECENT_COMMENTS_LIMIT },
+		);
+		const prompt = buildTaskPrompt(
+			'System prompt',
+			{
+				id: taskId,
+				identifier: 'X-1',
+				title: 'Coach note, prompt',
+				description: 'x',
+				status: 'in_progress',
+				priority: 'medium',
+				project_id: projectId,
+				rules: null,
+				progress_summary: null,
+			},
+			wakeup.payload as Record<string, unknown>,
+			{ commentWakeContext: wakeCtx, recentComments: recent, wakingCommentId: replyId },
+		);
+
+		expect(prompt).toContain('## Answer to a Coach Review Note');
+		expect(prompt).toContain('> Confirmed. Close the review task.');
+		expect(prompt).toContain('> Confirm this task holds plan approval.');
+		expect(prompt).not.toContain('## New Comment on Your Task');
+		// The thread block marks the note and back-references both quoted bodies.
+		expect(prompt).toMatch(/\(text, Coach review\): _\[quoted in full above\]_/);
 	});
 });

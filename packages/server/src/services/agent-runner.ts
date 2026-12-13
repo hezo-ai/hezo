@@ -53,6 +53,7 @@ import type { DomainEventBus } from '../events/bus';
 import { signAgentAssetUrl } from '../lib/asset-urls';
 import { trackBackground } from '../lib/background';
 import { broadcastProjectUpdate, broadcastRowChange } from '../lib/broadcast';
+import { coachReviewNoteSql } from '../lib/coach-review';
 import { commentCategoryPredicate } from '../lib/comment-filters';
 import { describeSignalExit, signalFromExitCode } from '../lib/exit-code';
 import {
@@ -90,6 +91,7 @@ import {
 import { BackgroundTerminationDetector } from './background-termination';
 import { checkOverBudget, recordUsage } from './budget';
 import {
+	COACH_NOTE_ID_PAYLOAD_KEY,
 	detectNoWakeExits,
 	fitCommentForDelivery,
 	formatNoWakeExitWarning,
@@ -1275,6 +1277,7 @@ async function buildRunContext(
 			replyContext?.replyCommentId,
 			replyContext?.originalCommentId,
 			commentWakeContext?.commentId,
+			commentWakeContext?.coachNote?.commentId,
 		].filter((id): id is string => typeof id === 'string');
 		const handoffAttachments =
 			quotedCommentIds.length > 0
@@ -4343,6 +4346,8 @@ export interface RenderableComment {
 	created_at: string;
 	reactions: ReactionGroup[] | undefined;
 	attachments: AgentAttachment[];
+	/** A Coach review note: about how the task is going, not part of the work. */
+	coach_review?: boolean;
 }
 
 /** A bounded window onto a task's thread, plus how many rows the filter actually matched. */
@@ -4382,10 +4387,12 @@ export async function loadCommentHistory(
 		content: Record<string, unknown>;
 		author_name: string;
 		created_at: string;
+		coach_review: boolean;
 		total: string;
 	}>(
 		`SELECT ic.id, ic.content_type, ic.content,
 		        COALESCE(ma.title, m.display_name, 'Admin') AS author_name,
+		        ${coachReviewNoteSql('ic', '(SELECT st.assignee_id FROM tasks st WHERE st.id = ic.task_id)')} AS coach_review,
 		        ic.created_at::text,
 		        count(*) OVER () AS total
 		 FROM task_comments ic
@@ -4509,7 +4516,8 @@ export function renderCommentHistory(
 				opts.wakingCommentId && c.id === opts.wakingCommentId
 					? '  ← the comment that woke you'
 					: '';
-			const head = `[${c.created_at}] ${c.author_name} (${c.content_type})`;
+			const kind = c.coach_review ? `${c.content_type}, Coach review` : c.content_type;
+			const head = `[${c.created_at}] ${c.author_name} (${kind})`;
 			if (opts.shownAbove?.has(c.id)) {
 				return `${head}: _[quoted in full above]_${tag}`;
 			}
@@ -4540,6 +4548,8 @@ export interface CommentWakeContext {
 	authorName: string;
 	excerpt: string;
 	commentId: string;
+	/** The Coach review note this comment replied to, when a person answered one. */
+	coachNote?: { excerpt: string; commentId: string } | null;
 }
 
 /**
@@ -4564,10 +4574,23 @@ export async function loadCommentWakeContext(
 		[commentId],
 	);
 	if (row.rows.length === 0) return null;
+	const noteId = wakeupPayload[COACH_NOTE_ID_PAYLOAD_KEY];
+	const note =
+		typeof noteId === 'string'
+			? await db.query<{ content: Record<string, unknown> }>(
+					'SELECT content FROM task_comments WHERE id = $1',
+					[noteId],
+				)
+			: null;
+	const noteRow = note?.rows[0];
 	return {
 		authorName: row.rows[0].author_name ?? 'Admin',
 		excerpt: extractCommentText(row.rows[0].content).trim(),
 		commentId,
+		coachNote:
+			noteRow && typeof noteId === 'string'
+				? { excerpt: extractCommentText(noteRow.content).trim(), commentId: noteId }
+				: null,
 	};
 }
 
@@ -5014,6 +5037,7 @@ export function buildTaskPrompt(
 	} else if (commentWakeContext && wakeupPayload?.source === WakeupSource.Comment) {
 		parts.push(...renderCommentWakeHandoff(task, commentWakeContext, budget, files));
 		quotedAbove.add(commentWakeContext.commentId);
+		if (commentWakeContext.coachNote) quotedAbove.add(commentWakeContext.coachNote.commentId);
 	}
 
 	parts.push(`## Current Task: ${task.identifier} — ${budget.take('taskTitle', task.title).text}`);
@@ -5156,6 +5180,29 @@ function renderCommentWakeHandoff(
 	budget: PromptBudget,
 	files: HandoffFiles,
 ): string[] {
+	if (ctx.coachNote) {
+		return [
+			'## Answer to a Coach Review Note',
+			`${ctx.authorName} replied to a Coach review note on ${task.identifier}. The reply is for you to act on, not for the Coach. What they wrote:`,
+			'',
+			...quoteCommentForHandoff(budget, 'wakingComment', ctx.excerpt, ctx.commentId, files),
+			'',
+			'The Coach note it answers:',
+			'',
+			...quoteCommentForHandoff(
+				budget,
+				'replyOriginal',
+				ctx.coachNote.excerpt,
+				ctx.coachNote.commentId,
+				files,
+			),
+			'',
+			'Treat the reply as instructions for this task. Then review the rest of the thread (see Recent Comments below, and `list_comments` for the full history) before you act.',
+			'',
+			'---',
+			'',
+		];
+	}
 	return [
 		'## New Comment on Your Task',
 		`${ctx.authorName} commented on ${task.identifier}, which woke this run — what they wrote:`,

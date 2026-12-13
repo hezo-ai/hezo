@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} 已暂停：项目的每日小时预算 {limit} 已用完（已用 {used}）。实例所有者可以提高预算，让它在今天结束前恢复运行。",
 	"comment.budgetPaused.projectHours.monthly": "{agent} 已暂停：项目的每月小时预算 {limit} 已用完（已用 {used}）。实例所有者可以提高预算，让它在本月结束前恢复运行。",
 	"comment.budgetPaused.projectHours.weekly": "{agent} 已暂停：项目的每周小时预算 {limit} 已用完（已用 {used}）。实例所有者可以提高预算，让它在本周结束前恢复运行。",
+	"comment.coachReview": "Coach 的评审。回复会发给负责此任务的团队。",
 	"comment.copy": "复制评论",
 	"comment.credentialModel.lineNeedsChoice": "{name}（{provider}）需要选择模型",
 	"comment.credentialModel.runs": "{name}（{provider}）使用 {model}",

@@ -1,5 +1,6 @@
 import {
 	ADMIN_MENTION_SLUG,
+	CAPTAIN_AGENT_SLUG,
 	COMMENT_TEXT_MAX_CHARS,
 	CommentContentType,
 	DEFAULT_TEAM_ID,
@@ -11,6 +12,7 @@ import type { Db } from '../db/database';
 import { isAdminUserSql } from '../lib/admin-sql';
 import { trackBackground } from '../lib/background';
 import { broadcastCommentFamilyChange, broadcastRowChange } from '../lib/broadcast';
+import { coachReviewNoteSql } from '../lib/coach-review';
 import {
 	detectUnlinkedTeammateReferences,
 	extractMentionSlugs,
@@ -145,6 +147,14 @@ export async function fireCommentWakeups(params: FireCommentWakeupsParams): Prom
 	// text, so the receipt and the delivery cannot disagree.
 	const woke: string[] = [];
 
+	const personAuthored = !authorRunId && Boolean(authorUserId || authorApiKeyId);
+	// Resolved before the mentions, so a reply that also @-mentions the agent it goes
+	// to wakes that agent once, through the wake that carries the Coach note.
+	const coachNote =
+		parentCommentId && personAuthored
+			? await resolveCoachNoteReply(db, taskId, parentCommentId)
+			: null;
+
 	for (const slug of extractMentionSlugs(content)) {
 		if (slug === ADMIN_MENTION_SLUG) {
 			woke.push(ADMIN_MENTION_SLUG);
@@ -180,6 +190,7 @@ export async function fireCommentWakeups(params: FireCommentWakeupsParams): Prom
 		if (mentioned.rows.length === 0) continue;
 		const mentionedId = mentioned.rows[0].id;
 		if (mentionedId === authorMemberId) continue;
+		if (mentionedId === coachNote?.target?.id) continue;
 		mentionedAgentIds.add(mentionedId);
 		woke.push(slug);
 		const idempotencyKey = `mention:${taskId}:${mentionedId}:${authorMemberId ?? 'admin'}`;
@@ -203,7 +214,24 @@ export async function fireCommentWakeups(params: FireCommentWakeupsParams): Prom
 
 	await Promise.all(wakeupPromises);
 
-	if (parentCommentId) {
+	if (coachNote && parentCommentId) {
+		const target = await fireCoachNoteReplyWakeup({
+			db,
+			taskId,
+			commentId,
+			authorMemberId,
+			parentCommentId,
+			note: coachNote,
+			alreadyWokenAgentIds: mentionedAgentIds,
+			effortPayload,
+		});
+		if (target) {
+			mentionedAgentIds.add(target.id);
+			woke.push(target.slug);
+		}
+	}
+
+	if (parentCommentId && !coachNote) {
 		const repliedTo = await fireExplicitReplyWakeup({
 			db,
 			taskId,
@@ -218,7 +246,7 @@ export async function fireCommentWakeups(params: FireCommentWakeupsParams): Prom
 		if (repliedTo) woke.push(repliedTo);
 	}
 
-	if (!authorRunId && (authorUserId || authorApiKeyId)) {
+	if (personAuthored) {
 		const resumed = await resumeHeldTaskOnAdminReply({
 			db,
 			taskId,
@@ -691,6 +719,102 @@ export async function postComment(params: PostCommentParams): Promise<{
 		);
 	}
 	return { row, woke };
+}
+
+/** Payload key naming the Coach review note a person's reply answered. */
+export const COACH_NOTE_ID_PAYLOAD_KEY = 'coach_note_id';
+
+interface CoachNoteReply {
+	teamId: string;
+	/** The assigned agent, else the team's Captain; null when the team has neither. */
+	target: { id: string; slug: string } | null;
+}
+
+/**
+ * A person's reply to a Coach review note goes to the work, not to the Coach.
+ *
+ * The note is about how the task is going; whatever the person decides in
+ * answer is for the agent doing the task to act on. So the reply wakes the task's
+ * assigned agent, or the team's Captain when no agent is assigned, and the Coach
+ * only when the reply @-mentions it. Agents' own replies keep the ordinary reply
+ * wake, because an agent answering the Coach is talking to the Coach.
+ *
+ * The caller resolves the target before it handles the reply's @-mentions, so a
+ * mention of that agent folds into this wake and its handoff still quotes the
+ * note. A parent that is not a Coach review note falls through to the ordinary
+ * reply wake. The team's `wake_mentioner_on_reply` switch does not apply: it batches agents'
+ * replies to their mentioner, and this wake is neither.
+ */
+async function resolveCoachNoteReply(
+	db: Db,
+	taskId: string,
+	parentCommentId: string,
+): Promise<CoachNoteReply | null> {
+	const r = await db.query<{
+		team_id: string;
+		target_id: string | null;
+		target_slug: string | null;
+	}>(
+		`SELECT t.team_id, target.id AS target_id, target.slug AS target_slug
+		   FROM task_comments p
+		   JOIN tasks t ON t.id = p.task_id
+		   LEFT JOIN LATERAL (
+		     -- The assigned agent, else the team's Captain.
+		     SELECT ma.id, ma.slug FROM member_agents ma
+		       JOIN members m ON m.id = ma.id
+		      WHERE ma.id = t.assignee_id OR (m.team_id = t.team_id AND ma.slug = $3)
+		      ORDER BY (ma.id = t.assignee_id) DESC
+		      LIMIT 1
+		   ) target ON true
+		  WHERE p.id = $1 AND p.task_id = $2
+		    AND ${coachReviewNoteSql('p', 't.assignee_id')}`,
+		[parentCommentId, taskId, CAPTAIN_AGENT_SLUG],
+	);
+	const row = r.rows[0];
+	if (!row) return null;
+	return {
+		teamId: row.team_id,
+		target: row.target_id && row.target_slug ? { id: row.target_id, slug: row.target_slug } : null,
+	};
+}
+
+/** Wake the agent a Coach note reply goes to. Returns it, or null when nobody was woken. */
+async function fireCoachNoteReplyWakeup(ctx: {
+	db: Db;
+	taskId: string;
+	commentId: string;
+	authorMemberId: string | null;
+	parentCommentId: string;
+	note: CoachNoteReply;
+	alreadyWokenAgentIds: ReadonlySet<string>;
+	effortPayload: Record<string, unknown>;
+}): Promise<{ id: string; slug: string } | null> {
+	const { db, taskId, commentId, parentCommentId, note } = ctx;
+	const target = note.target;
+	if (!target || target.id === ctx.authorMemberId || ctx.alreadyWokenAgentIds.has(target.id)) {
+		return null;
+	}
+	try {
+		await createWakeup(
+			db,
+			target.id,
+			note.teamId,
+			WakeupSource.Comment,
+			{
+				source: WakeupSource.Comment,
+				task_id: taskId,
+				comment_id: commentId,
+				[COACH_NOTE_ID_PAYLOAD_KEY]: parentCommentId,
+				...ctx.effortPayload,
+			},
+			`coach-note-reply:${parentCommentId}:${commentId}`,
+			null,
+		);
+		return target;
+	} catch (e) {
+		log.error('Failed to create Coach note reply wakeup:', e);
+		return null;
+	}
 }
 
 interface ReplyWakeupCtx {

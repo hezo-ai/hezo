@@ -45,6 +45,10 @@ export interface Comment {
 	/** Signed avatar URL for the author (human user or agent); null → initials. */
 	author_icon_url?: string | null;
 	author_avatar_spec?: unknown;
+	/** A note the Coach wrote on a task it is not assigned to: about how the task is
+	 *  going, not part of the work. The server decides it; a reply goes to the
+	 *  agent working on the task, not to the Coach. */
+	coach_review?: boolean;
 	parent_comment_id: string | null;
 	/** How the run ended, on a `run` comment. Computed by the route - the stored
 	 *  `content` is written at run start and never updated. Null on every other
@@ -78,6 +82,10 @@ export interface CommentSkeleton {
 	/** Signed avatar URL for the author (human user or agent); null → initials. */
 	author_icon_url?: string | null;
 	author_avatar_spec?: unknown;
+	/** A note the Coach wrote on a task it is not assigned to: about how the task is
+	 *  going, not part of the work. The server decides it; a reply goes to the
+	 *  agent working on the task, not to the Coach. */
+	coach_review?: boolean;
 	parent_comment_id: string | null;
 	/** How the run ended, on a `run` comment. The thread summarizes its collapsed
 	 *  groups from these rows, and a folded run row never mounts to fetch its own

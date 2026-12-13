@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} は一時停止中です。プロジェクトの日次時間予算 {limit} を使い切りました（使用量 {used}）。インスタンスのオーナーが予算を引き上げると、その日のうちに再開できます。",
 	"comment.budgetPaused.projectHours.monthly": "{agent} は一時停止中です。プロジェクトの月次時間予算 {limit} を使い切りました（使用量 {used}）。インスタンスのオーナーが予算を引き上げると、その月のうちに再開できます。",
 	"comment.budgetPaused.projectHours.weekly": "{agent} は一時停止中です。プロジェクトの週次時間予算 {limit} を使い切りました（使用量 {used}）。インスタンスのオーナーが予算を引き上げると、その週のうちに再開できます。",
+	"comment.coachReview": "Coach のレビュー。返信はこのタスクを担当するチームに届きます。",
 	"comment.copy": "コメントをコピー",
 	"comment.credentialModel.lineNeedsChoice": "{name} ({provider}) はモデルの選択が必要です",
 	"comment.credentialModel.runs": "{name} ({provider}) は {model} を使用",

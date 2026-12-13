@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} est en pause : le budget quotidien d'heures du projet de {limit} est épuisé ({used} utilisées). Un propriétaire de l'instance peut le relever pour qu'il reprenne avant la fin de la journée.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} est en pause : le budget mensuel d'heures du projet de {limit} est épuisé ({used} utilisées). Un propriétaire de l'instance peut le relever pour qu'il reprenne avant la fin du mois.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} est en pause : le budget hebdomadaire d'heures du projet de {limit} est épuisé ({used} utilisées). Un propriétaire de l'instance peut le relever pour qu'il reprenne avant la fin de la semaine.",
+	"comment.coachReview": "Revue du Coach. Les réponses vont à l'équipe qui travaille sur cette tâche.",
 	"comment.copy": "Copier le commentaire",
 	"comment.credentialModel.lineNeedsChoice": "Un modèle reste à choisir pour {name} ({provider})",
 	"comment.credentialModel.runs": "{name} ({provider}) utilise {model}",

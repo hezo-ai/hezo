@@ -76,9 +76,9 @@ again.
   converging; letting that work carry on while the question sits unread would be the same
   week over again. Replying releases it, and so does **Run now**.
 - **The project's Captain files any tasks it proposes.** The Coach is not on the project's
-  team, so it cannot create or assign tasks there. When you agree to a change that needs
-  tasks created, split or reassigned, the Coach asks the Captain on that task, listing each
-  task and the role to own it.
+  team, so it cannot create or assign tasks there. A reply to a finding goes to the team (see
+  below). To have the Coach ask the Captain for the tasks, listing each task and the role to
+  own it, `@coach` in your reply.
 - **It gives you counts and shares**, not totals - "31 runs in 17 hours", "70% of the
   documents here were made this week" - because those are the figures you can act on.
 - **It does not repeat itself.** Something an earlier retrospective raised is not raised
@@ -88,6 +88,18 @@ A retrospective changes no prompts. It infers from aggregates, and a lesson wort
 into an agent comes from what someone actually said - which is the task review's job.
 
 A project nobody has worked in is skipped entirely, so a quiet project costs nothing.
+
+## Coach notes on a task
+
+When the Coach comments on a task it is not assigned to, the comment is a **review note**:
+it is about how the task is going, not part of the work. The task view draws it apart from
+the other comments, with a purple header and a dashed border, and agents that read the
+thread see it marked as a Coach review.
+
+A reply to a review note goes to the team doing the work, not to the Coach. It wakes the
+agent assigned to the task, or the project's Captain when no agent is assigned, and that
+agent gets both your reply and the note it answers. The **Wake** line under the comment box
+shows who it will be before you post. To bring the Coach in as well, `@coach` in your reply.
 
 ## Learned rules
 

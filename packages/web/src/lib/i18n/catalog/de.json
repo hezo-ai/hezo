@@ -423,6 +423,7 @@
 	"comment.budgetPaused.projectHours.daily": "{agent} ist pausiert: Das tägliche Stundenbudget des Projekts von {limit} ist aufgebraucht ({used} verbraucht). Ein Inhaber der Instanz kann es erhöhen, damit der Agent vor Tagesende weiterarbeiten kann.",
 	"comment.budgetPaused.projectHours.monthly": "{agent} ist pausiert: Das monatliche Stundenbudget des Projekts von {limit} ist aufgebraucht ({used} verbraucht). Ein Inhaber der Instanz kann es erhöhen, damit der Agent vor Monatsende weiterarbeiten kann.",
 	"comment.budgetPaused.projectHours.weekly": "{agent} ist pausiert: Das wöchentliche Stundenbudget des Projekts von {limit} ist aufgebraucht ({used} verbraucht). Ein Inhaber der Instanz kann es erhöhen, damit der Agent vor Wochenende weiterarbeiten kann.",
+	"comment.coachReview": "Coach-Prüfung. Antworten gehen an das Team, das an dieser Aufgabe arbeitet.",
 	"comment.copy": "Kommentar kopieren",
 	"comment.credentialModel.lineNeedsChoice": "Für {name} ({provider}) muss ein Modell ausgewählt werden",
 	"comment.credentialModel.runs": "{name} ({provider}) verwendet {model}",

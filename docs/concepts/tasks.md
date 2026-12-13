@@ -142,7 +142,9 @@ current on a task it shares with teammates and with you.
 
 When a run is triggered by an **@-mention**, or by a **reply** to one of the agent's own
 earlier comments, the triggering comment is put in front of the agent directly, so it acts
-on exactly the message that woke it.
+on exactly the message that woke it. Your reply to a
+[Coach review note](/docs/concepts/coach-and-self-improving-teams#coach-notes-on-a-task)
+wakes the agent assigned to the task instead of the Coach, with the note beside it.
 
 An agent returning to a task it has worked before is told **when its last run there
 finished, and how much has happened since**, so catching up means reading what is new

@@ -104,6 +104,7 @@ import {
 	broadcastConnectorRowChange,
 	broadcastRowChange,
 } from '../lib/broadcast';
+import { coachReviewNoteSql } from '../lib/coach-review';
 import {
 	commentCategoryPredicate,
 	commentSincePredicate,
@@ -3513,6 +3514,7 @@ export function registerTools(
 				        ic.parent_comment_id,
 				        ic.content_type, ic.content, ic.chosen_option, ic.created_at,
 				        t.identifier AS task_identifier,
+				        ${coachReviewNoteSql('ic', 't.assignee_id')} AS coach_review,
 				        CASE WHEN ic.author_api_key_id IS NOT NULL THEN 'api_key' ELSE m.member_type::text END AS author_type,
 				        COALESCE(ca.name, ma.title, m.display_name, 'Admin') AS author_name
 				 FROM task_comments ic
@@ -3577,7 +3579,7 @@ export function registerTools(
 	tool(
 		server,
 		'list_comments',
-		`List comments for a task, newest first. Returns the conversation and the task's own changes by default and leaves out the one-row-per-execution agent run markers - pass \`categories\` to change that, and prefer \`list_task_runs\`, which reports each run's status, exit code and log length rather than a bare marker. To catch up rather than re-read, pass \`since\` with the timestamp your last read ended at; a run prompt gives you the time of your previous run on the task. Paged: returns \`limit\` rows (default ${DEFAULT_LIST_LIMIT}) plus \`next_cursor\`/\`has_more\`; when \`has_more\` is true, call again with \`cursor\` set to \`next_cursor\` until it is false. (\`before\`, taking a comment id or public_id, still works for walking back from a known comment.) Long text comments come back truncated at \`excerpt_chars\` (default ${DEFAULT_COMMENT_EXCERPT_CHARS}, narrowed to whatever a page of \`limit\` rows can carry and reported as \`excerpt_chars_applied\`); structured comments (system/option/task_link) are always returned whole. A long comment with a \`${SUMMARY_DETAILS_HEADING}\` section comes back as its summary instead of its opening, with \`details_omitted: true\`. A truncated row sets \`text_truncated: true\` alongside \`text_length\` and a \`text_paging_hint\` naming the exact follow-up call - the excerpt sits in \`content.text\`, the same field a whole comment uses, so check \`text_truncated\` before treating what you got as the entire comment. Read the full body with \`get_comment\`; raising \`excerpt_chars\` is not the intended recovery path. Each row includes parent_comment_id (UUID or null) so you can see reply threading - when you reply substantively to a comment, pass that comment's id back as parent_comment_id in create_comment. Each row also has a public_id (a creation-timestamp slug like 20261009112345); that's how you cite a specific comment elsewhere: write a comment link as <TASK-ID>#comment-<public_id> (e.g. IN-42#comment-20261009112345), which renders as a clickable link straight to that comment. A \`run\` row also carries \`run_status\` - how that run actually ended - because the row itself is written when the run starts and the failure notices beside it are not written for every failure.`,
+		`List comments for a task, newest first. Returns the conversation and the task's own changes by default and leaves out the one-row-per-execution agent run markers - pass \`categories\` to change that, and prefer \`list_task_runs\`, which reports each run's status, exit code and log length rather than a bare marker. To catch up rather than re-read, pass \`since\` with the timestamp your last read ended at; a run prompt gives you the time of your previous run on the task. Paged: returns \`limit\` rows (default ${DEFAULT_LIST_LIMIT}) plus \`next_cursor\`/\`has_more\`; when \`has_more\` is true, call again with \`cursor\` set to \`next_cursor\` until it is false. (\`before\`, taking a comment id or public_id, still works for walking back from a known comment.) Long text comments come back truncated at \`excerpt_chars\` (default ${DEFAULT_COMMENT_EXCERPT_CHARS}, narrowed to whatever a page of \`limit\` rows can carry and reported as \`excerpt_chars_applied\`); structured comments (system/option/task_link) are always returned whole. A long comment with a \`${SUMMARY_DETAILS_HEADING}\` section comes back as its summary instead of its opening, with \`details_omitted: true\`. A truncated row sets \`text_truncated: true\` alongside \`text_length\` and a \`text_paging_hint\` naming the exact follow-up call - the excerpt sits in \`content.text\`, the same field a whole comment uses, so check \`text_truncated\` before treating what you got as the entire comment. Read the full body with \`get_comment\`; raising \`excerpt_chars\` is not the intended recovery path. Each row includes parent_comment_id (UUID or null) so you can see reply threading - when you reply substantively to a comment, pass that comment's id back as parent_comment_id in create_comment. A row with \`coach_review: true\` is a Coach review note: the Coach wrote it about how the task is going, on a task it is not assigned to. It is not part of the work. Each row also has a public_id (a creation-timestamp slug like 20261009112345); that's how you cite a specific comment elsewhere: write a comment link as <TASK-ID>#comment-<public_id> (e.g. IN-42#comment-20261009112345), which renders as a clickable link straight to that comment. A \`run\` row also carries \`run_status\` - how that run actually ended - because the row itself is written when the run starts and the failure notices beside it are not written for every failure.`,
 		{
 			project: projectArg(),
 			task_id: z.string().describe('Task identifier or UUID'),
@@ -3642,6 +3644,7 @@ export function registerTools(
 				`SELECT ic.id, ic.public_id, ic.task_id, ic.author_member_id, ic.author_api_key_id,
 				        ic.parent_comment_id,
 				        ic.content_type, ic.content, ic.chosen_option, ic.created_at,
+				        ${coachReviewNoteSql('ic', '(SELECT st.assignee_id FROM tasks st WHERE st.id = ic.task_id)')} AS coach_review,
 				        CASE WHEN ic.author_api_key_id IS NOT NULL THEN 'api_key' ELSE m.member_type::text END AS author_type,
 				        COALESCE(ca.name, ma.title, m.display_name, 'Admin') AS author_name
 				 FROM task_comments ic
