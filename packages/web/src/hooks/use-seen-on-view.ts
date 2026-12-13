@@ -6,6 +6,14 @@ const SEEN_AFTER_MS = 800;
 const SEEN_RATIO = 0.5;
 
 /**
+ * The observer reports only as one of these is crossed. Each is a fixed share of
+ * the one before, so a target of any height crosses one soon after it fills half
+ * the screen, however small a part of it that is.
+ */
+const THRESHOLD_STEP = 0.9;
+const THRESHOLDS = [0, SEEN_RATIO, ...Array.from({ length: 80 }, (_, i) => THRESHOLD_STEP ** i)];
+
+/**
  * The part of a comment a reader has to reach for its ask to count as seen: the
  * mention that opens the question, which can sit well below the comment's
  * header. The last one, where a comment asks more than once. A comment with no
@@ -62,7 +70,7 @@ export function useSeenOnView(
 				root,
 				// A line under the pinned bars is not on screen.
 				rootMargin: `-${pinnedStripPx()}px 0px 0px 0px`,
-				threshold: [0, 0.1, 0.25, SEEN_RATIO, 0.75, 1],
+				threshold: THRESHOLDS,
 			},
 		);
 
