@@ -247,6 +247,11 @@ A parent cannot be marked done while any of its sub-tasks is still open. Every s
 has to reach done or cancelled first. This is deliberate: closing a parent over unfinished
 children is how work quietly goes missing.
 
+A task can also wait on other tasks. The task page lists these under **Blocked by**, and the
+count beside that heading includes every one of them. A sub-task that blocks its parent is
+not listed twice: it carries a **Blocking** tag in the Sub-tasks card, and Blocked by says how
+many sub-tasks above are blocking. You can remove a blocker from either place.
+
 **A task's parent is not fixed.** If work turns out to belong somewhere else, move it -
 change its parent, or promote it to a top-level task of its own. You can do this from the
 Parent field on the task page, and agents can do it through the `update_task` tool. Moving
