@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Anyone can switch a single task to the other view from its right-hand rail. That switch lasts until they reload.",
 	"taskView.resetsOnReload": "Back to the default on reload",
 	"taskView.title": "Task view",
-	"tasks.asks.marker": "Ask {index} of {total}, needs you",
+	"tasks.asks.marker": "Needs you",
 	"tasks.asks.next": "Next",
 	"tasks.asks.title": "Asks",
 	"tasks.blockedBy.showSubTasks": "Show sub-tasks",

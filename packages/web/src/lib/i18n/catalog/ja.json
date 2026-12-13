@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "各自が右側のパネルから個々のタスクをもう一方の表示に切り替えられます。この切り替えは再読み込みまで有効です。",
 	"taskView.resetsOnReload": "再読み込みで既定の表示に戻ります",
 	"taskView.title": "タスク表示",
-	"tasks.asks.marker": "依頼 {index}/{total}、対応が必要です",
+	"tasks.asks.marker": "対応が必要です",
 	"tasks.asks.next": "次へ",
 	"tasks.asks.title": "依頼",
 	"tasks.blockedBy.showSubTasks": "サブタスクを表示",

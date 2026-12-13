@@ -483,22 +483,23 @@ export function CommentsSection({
 	}, [highlightedCommentId]);
 
 	// "Next" walks the asks in order from the last one jumped to, then starts over.
-	const lastJumpedAskRef = useRef(0);
+	const lastJumpedAskRef = useRef(-1);
 	useEffect(() => {
 		if (!highlightedCommentId) return;
-		const landed = askMarkers.asks.find((a) => a.ask.comment_public_id === highlightedCommentId);
-		if (landed) lastJumpedAskRef.current = landed.number;
+		const landed = askMarkers.asks.findIndex(
+			(a) => a.ask.comment_public_id === highlightedCommentId,
+		);
+		if (landed >= 0) lastJumpedAskRef.current = landed;
 	}, [highlightedCommentId, askMarkers.asks]);
 	const jumpToNextAsk = (e: React.MouseEvent) => {
-		const { unseen } = askMarkers;
-		const next = unseen.find((a) => a.number > lastJumpedAskRef.current) ?? unseen[0];
+		const { asks, unseen } = askMarkers;
+		const next = asks.find((a, i) => i > lastJumpedAskRef.current && !a.seen) ?? unseen[0];
 		if (next) jumpToComment(next.ask.comment_public_id)(e);
 	};
 
 	const renderComment = (c: CommentSkeleton) => (
 		<CommentRow
 			ask={askMarkers.byCommentId.get(c.id)}
-			askTotal={askMarkers.asks.length}
 			markAskSeen={askMarkers.markSeen}
 			scrollParent={scrollParent}
 			comment={c}
@@ -532,15 +533,18 @@ export function CommentsSection({
 						: ''
 				}`}
 			>
-				<h3 className="text-[13px] text-text-1 font-medium">Comments</h3>
+				<h3 className="shrink-0 text-[13px] text-text-1 font-medium">Comments</h3>
 				<span
-					className="bg-surface-2 px-[7px] py-px rounded-full text-[11px] text-text-2"
+					className="shrink-0 bg-surface-2 px-[7px] py-px rounded-full text-[11px] text-text-2"
 					data-testid="thread-comment-count"
 				>
 					{visibleCount}
 				</span>
 				{foldedCount > 0 && (
-					<span className="text-[11px] text-text-3" data-testid="thread-folded-count">
+					<span
+						className="min-w-0 truncate text-[11px] text-text-3"
+						data-testid="thread-folded-count"
+					>
 						{`+ ${plural('thread.group.events', foldedCount)}`}
 					</span>
 				)}
@@ -549,7 +553,7 @@ export function CommentsSection({
 						type="button"
 						onClick={jumpToNextAsk}
 						data-testid="ask-next"
-						className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-medium text-accent-soft-fg hover:underline"
+						className="ml-1.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-medium text-accent-soft-fg hover:underline"
 					>
 						<span className="tabular-nums">{plural('ask.count', askMarkers.unseen.length)}</span>
 						<span aria-hidden="true">·</span>

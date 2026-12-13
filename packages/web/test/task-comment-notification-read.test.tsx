@@ -157,24 +157,25 @@ test('viewing one task does not mark another task’s pending notification read'
 	expect(await readAtFor(ctx!.otherMentionId)).toBeNull();
 });
 
-test('each ask carries a numbered marker, a place in the side list, and a stop on "Next"', async () => {
+test('each ask marks its comment header, with a place in the side list, and a stop on "Next"', async () => {
 	let ctx: { projectSlug: string; taskIdentifier: string; asks: string[]; mentionIds: string[] };
-	const { findAllByTestId, findByTestId, queryByTestId, router, user } = await renderApp({
-		initialPath: '/',
-		seed: async () => {
-			const ws = await seedWorkspace();
-			const project: SeededProject = await seedProject(ws, { name: 'Demo' });
-			const task = await seedTask(ws, project, { title: 'Two asks' });
-			const first = await seedAgentAdminMention(ws, task, '@admin which region?');
-			const second = await seedAgentAdminMention(ws, task, '@admin which plan?');
-			ctx = {
-				projectSlug: project.slug,
-				taskIdentifier: task.identifier,
-				asks: [first.commentPublicId, second.commentPublicId],
-				mentionIds: [first.mentionId, second.mentionId],
-			};
-		},
-	});
+	const { findAllByTestId, findByTestId, queryAllByTestId, queryByTestId, router, user } =
+		await renderApp({
+			initialPath: '/',
+			seed: async () => {
+				const ws = await seedWorkspace();
+				const project: SeededProject = await seedProject(ws, { name: 'Demo' });
+				const task = await seedTask(ws, project, { title: 'Two asks' });
+				const first = await seedAgentAdminMention(ws, task, '@admin which region?');
+				const second = await seedAgentAdminMention(ws, task, '@admin which plan?');
+				ctx = {
+					projectSlug: project.slug,
+					taskIdentifier: task.identifier,
+					asks: [first.commentPublicId, second.commentPublicId],
+					mentionIds: [first.mentionId, second.mentionId],
+				};
+			},
+		});
 	const tab = hideTab();
 
 	await router.navigate({
@@ -183,8 +184,10 @@ test('each ask carries a numbered marker, a place in the side list, and a stop o
 	});
 
 	const markers = await findAllByTestId('ask-marker', undefined, { timeout: 10_000 });
-	expect(markers.map((m) => m.textContent)).toEqual(['1', '2']);
-	expect(markers[0].getAttribute('aria-label')).toBe('Ask 1 of 2, needs you');
+	expect(markers.map((m) => m.textContent)).toEqual(['@', '@']);
+	expect(markers[0].getAttribute('aria-label')).toBe('Needs you');
+	// Straight after the time, ahead of the header's own buttons.
+	expect(markers[0].previousElementSibling?.textContent).toContain('ago');
 	const items = await findAllByTestId('task-asks-item');
 	expect(items).toHaveLength(2);
 	expect(items[0].textContent).toContain('Which region?');
@@ -200,11 +203,11 @@ test('each ask carries a numbered marker, a place in the side list, and a stop o
 	}
 
 	// Back in view, both are read: the markers go, and so do the chip and the list.
-	// The strip beside each comment stays, so the text does not move.
 	tab.mockRestore();
 	fireEvent(document, new Event('visibilitychange'));
 	await waitFor(() => expect(queryByTestId('ask-next')).toBeNull(), { timeout: 10_000 });
 	expect(queryByTestId('task-asks')).toBeNull();
+	expect(queryAllByTestId('ask-marker')).toHaveLength(0);
 	const rows = await findAllByTestId('ask-row');
 	expect(rows.map((r) => r.getAttribute('data-ask-seen'))).toEqual(['true', 'true']);
 	await waitFor(async () => {
@@ -212,7 +215,7 @@ test('each ask carries a numbered marker, a place in the side list, and a stop o
 	});
 });
 
-test('an ask seen elsewhere clears its marker and leaves the other numbers alone', async () => {
+test('an ask seen elsewhere clears its marker and leaves the other one', async () => {
 	let ctx: { projectSlug: string; taskIdentifier: string; firstMentionId: string };
 	const { findAllByTestId, findByTestId, router } = await renderApp({
 		initialPath: '/',
@@ -243,7 +246,8 @@ test('an ask seen elsewhere clears its marker and leaves the other numbers alone
 	await queryClient.invalidateQueries();
 
 	await waitFor(async () => expect(await findAllByTestId('task-asks-item')).toHaveLength(1));
-	expect((await findByTestId('task-asks-item')).textContent).toContain('2');
+	expect((await findByTestId('task-asks-item')).textContent).toContain('Which plan?');
+	expect(await findAllByTestId('ask-marker')).toHaveLength(1);
 	const rows = await findAllByTestId('ask-row');
 	expect(rows.map((r) => r.getAttribute('data-ask-seen'))).toEqual(['true', 'false']);
 });

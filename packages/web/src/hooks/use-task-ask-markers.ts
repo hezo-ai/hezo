@@ -5,13 +5,11 @@ import { useMarkAskRead, useTaskAsks } from './use-ask-groups';
 /** One ask on the open task, as the reader meets it during this visit. */
 export interface TaskAsk {
 	ask: AdminMentionItem;
-	/** Its place among the visit's asks, counted from one. Never renumbered. */
-	number: number;
 	seen: boolean;
 }
 
 export interface TaskAskMarkers {
-	/** Every ask met this visit, seen ones included, oldest first. */
+	/** Every ask met this visit, seen ones included, oldest first. Viewing one moves none. */
 	asks: TaskAsk[];
 	unseen: TaskAsk[];
 	byCommentId: Map<string, TaskAsk>;
@@ -20,8 +18,8 @@ export interface TaskAskMarkers {
 
 /**
  * The asks a reader has to get through on one task. An ask that was unseen when
- * the visit began keeps its number, and its space in the thread, until the visit
- * ends: viewing one must not renumber the rest or reflow the text being read.
+ * the visit began keeps its place in the order until the visit ends, so walking
+ * them one by one neither skips nor repeats as they are viewed.
  *
  * Call it from a component that remounts per task, which is what ends a visit.
  */
@@ -31,8 +29,8 @@ export function useTaskAskMarkers(projectSlug: string, taskId: string): TaskAskM
 	const [met, setMet] = useState<AdminMentionItem[]>([]);
 	const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
 
-	// A cached list can still hold asks an earlier visit viewed, and would number
-	// them, so numbering waits for this visit's own read.
+	// A cached list can still hold asks an earlier visit viewed, and would mark
+	// them, so marking waits for this visit's own read.
 	const current = isFetchedAfterMount ? data : undefined;
 	const arrived = (current ?? []).filter((ask) => !met.some((m) => m.id === ask.id));
 	if (arrived.length > 0) setMet([...met, ...arrived]);
@@ -58,9 +56,8 @@ export function useTaskAskMarkers(projectSlug: string, taskId: string): TaskAskM
 	return useMemo(() => {
 		// Gone from the server's list means viewed somewhere else.
 		const unread = new Set((current ?? []).map((ask) => ask.id));
-		const asks = met.map((ask, i) => ({
+		const asks = met.map((ask) => ({
 			ask,
-			number: i + 1,
 			seen: seen.has(ask.id) || !unread.has(ask.id),
 		}));
 		return {

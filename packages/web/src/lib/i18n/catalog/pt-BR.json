@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Qualquer pessoa pode alternar uma tarefa para a outra exibição pelo painel à direita. Essa troca vale até recarregar a página.",
 	"taskView.resetsOnReload": "Volta à exibição padrão ao recarregar",
 	"taskView.title": "Exibição da tarefa",
-	"tasks.asks.marker": "Pedido {index} de {total}, espera por você",
+	"tasks.asks.marker": "Espera por você",
 	"tasks.asks.next": "Próximo",
 	"tasks.asks.title": "Pedidos",
 	"tasks.blockedBy.showSubTasks": "Mostrar subtarefas",

@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Jede Person kann eine einzelne Aufgabe über die rechte Leiste auf die andere Ansicht umstellen. Diese Umstellung gilt bis zum nächsten Neuladen.",
 	"taskView.resetsOnReload": "Beim Neuladen zurück zur Standardansicht",
 	"taskView.title": "Aufgabenansicht",
-	"tasks.asks.marker": "Anfrage {index} von {total}, wartet auf Sie",
+	"tasks.asks.marker": "Wartet auf Sie",
 	"tasks.asks.next": "Weiter",
 	"tasks.asks.title": "Anfragen",
 	"tasks.blockedBy.showSubTasks": "Unteraufgaben anzeigen",

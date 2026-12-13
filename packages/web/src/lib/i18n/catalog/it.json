@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Chiunque può passare all'altra vista per una singola attività dalla barra a destra. Quel cambio dura fino al ricaricamento della pagina.",
 	"taskView.resetsOnReload": "Torna alla vista predefinita al ricaricamento",
 	"taskView.title": "Vista attività",
-	"tasks.asks.marker": "Richiesta {index} di {total}, ti aspetta",
+	"tasks.asks.marker": "Ti aspetta",
 	"tasks.asks.next": "Successiva",
 	"tasks.asks.title": "Richieste",
 	"tasks.blockedBy.showSubTasks": "Mostra sottoattività",

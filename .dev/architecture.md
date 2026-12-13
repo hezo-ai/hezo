@@ -7192,8 +7192,10 @@ active `@admin` link (`data-admin-ask`) has been at least half visible for a mom
 (`hooks/use-seen-on-view.ts`); a comment with no such line, such as a credential request, is judged
 whole. Opening a card, or a fast scroll past the comment, marks nothing. This observer is separate
 from the one that loads comment bodies. `GET .../tasks/:taskId/asks` lists the task's unseen asks,
-oldest first, and `useTaskAskMarkers` numbers them once per visit, so viewing the first never renumbers
-the second and the space a marker held stays put.
+oldest first. `useTaskAskMarkers` holds that order for the visit, so "Next" neither skips nor repeats as
+asks are viewed. The comment's header carries an `@` marker while its ask is unseen, the same height as
+the header's own text, so the thread does not move when it goes. The side panel lists the unseen asks in
+a capped, scrolling list.
 
 **An `admin_mentions` row is an inbox row, not only an `@admin` mention.** `fireAdminMention`
 raises one per admin (team admin member_users ∪ all superusers) for any comment that needs a

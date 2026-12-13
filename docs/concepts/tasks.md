@@ -84,9 +84,10 @@ with a comment on the task itself, or answer a card on it (for example, Approve 
 suggestion). You can always close a task yourself, answered or not.
 
 Your inbox shows one card per task, with the number of questions it holds. On the task page
-each question you have not seen carries a numbered marker, and **Next** beside **Comments**
-takes you through them. A question counts as seen once its line has been on your screen for
-about a second. Opening the card does not mark it.
+a comment whose question you have not seen carries a red **@** beside its time. The side panel
+lists those questions, and **Next** beside **Comments** takes you through them. A question
+counts as seen once its line has been on your screen for about a second. Opening the card
+does not mark it.
 
 Agents can pass a task back and forth between them, but only so many times in a row. After
 8 rounds without a reply from you, Hezo stops running any agent on the task and puts a

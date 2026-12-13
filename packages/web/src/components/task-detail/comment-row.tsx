@@ -26,7 +26,7 @@ import {
 import { ActorBadge } from '../ui/actor-badge';
 import { Avatar } from '../ui/avatar';
 import { Button } from '../ui/button';
-import { AskRow } from './ask-row';
+import { AskMarker, AskRow } from './ask-row';
 
 /**
  * Copies a comment's markdown body to the clipboard, swapping its icon to a
@@ -76,7 +76,6 @@ function CommentBodyPlaceholder({ textLength }: { textLength: number | null }) {
 interface CommentRowProps extends CommentContentProps {
 	/** The ask this comment puts to the admin, when the visit began with it unseen. */
 	ask: TaskAsk | undefined;
-	askTotal: number;
 	markAskSeen: TaskAskMarkers['markSeen'];
 	scrollParent: HTMLElement | null;
 }
@@ -94,28 +93,23 @@ interface CommentContentProps {
 	onStartReply: (comment: Comment) => void;
 	/** This row's run is the task's live one - render it as the working row. */
 	working?: boolean;
+	/** The comment asks the admin something they have not read yet. */
+	asking?: boolean;
 }
 
-/** One row of the thread: the comment, beside its marker when it asks the admin something. */
-export function CommentRow({
-	ask,
-	askTotal,
-	markAskSeen,
-	scrollParent,
-	...content
-}: CommentRowProps) {
+/** One row of the thread: the comment, marked while it asks the admin something they have not read. */
+export function CommentRow({ ask, markAskSeen, scrollParent, ...content }: CommentRowProps) {
 	const { comment, projectId, taskId } = content;
 	const { data: body } = useCommentBody(projectId, taskId, comment.id);
 	if (!ask) return <CommentContent {...content} />;
 	return (
 		<AskRow
 			ask={ask}
-			total={askTotal}
 			ready={!skeletonNeedsBody(comment) || body !== undefined}
 			scrollParent={scrollParent}
 			markSeen={markAskSeen}
 		>
-			<CommentContent {...content} />
+			<CommentContent {...content} asking={!ask.seen} />
 		</AskRow>
 	);
 }
@@ -139,6 +133,7 @@ function CommentContent({
 	observeCommentRow,
 	onStartReply,
 	working,
+	asking,
 }: CommentContentProps) {
 	const { t } = useI18n();
 	const needsBody = skeletonNeedsBody(c);
@@ -194,6 +189,7 @@ function CommentContent({
 						working={working}
 					/>
 				</div>
+				{asking && <AskMarker />}
 			</div>
 		);
 	}
@@ -260,6 +256,7 @@ function CommentContent({
 					)}
 					<ActorBadge actorType={c.author_type ?? undefined} name={authorName} />
 					<CommentTimestampLink publicId={c.public_id} createdAt={c.created_at} />
+					{asking && <AskMarker />}
 					<div className="ml-auto flex items-center gap-2">
 						{parent && (
 							<a

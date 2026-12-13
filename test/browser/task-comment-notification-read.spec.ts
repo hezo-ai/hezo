@@ -2,8 +2,8 @@
 // the line that asks has been on screen. Having the comment's header in view is
 // not enough, and neither is a comment below the fold - happy-dom has no layout
 // and its stubbed IntersectionObserver reports every mounted row as visible, so
-// this precision can only be proven in the browser. The markers, their numbers
-// and the walk between them are covered cheaply by
+// this precision can only be proven in the browser. The markers, the side list
+// and the walk between asks are covered cheaply by
 // packages/web/test/task-comment-notification-read.test.tsx.
 
 import { expect, test } from './fixtures';
@@ -172,7 +172,7 @@ test.describe('Inbox notification read-on-view', () => {
 				.first()
 				.evaluate((el) => el.scrollTo({ top: 0 }));
 
-			// The ask on screen is seen; the one below the fold is not, and keeps its number.
+			// The ask on screen is seen; the one below the fold is not.
 			await expect.poll(() => unseen(TOP), { timeout: 20_000 }).toBe(false);
 			expect(await unseen(BOTTOM)).toBe(true);
 
@@ -185,19 +185,28 @@ test.describe('Inbox notification read-on-view', () => {
 			await expect(row.getByText('Finding 0.')).toBeInViewport({ timeout: 10_000 });
 			const marker = row.getByTestId('ask-marker');
 			await expect(marker).toBeInViewport();
-			await expect(marker).toHaveText('2');
+			await expect(marker).toHaveText('@');
 			await page.waitForTimeout(2500);
 			expect(await unseen(BOTTOM)).toBe(true);
 
-			// The marker sits beside the comment, over none of its text.
-			const card = (await row.getByText('Finding 0.').boundingBox())!;
+			// The marker follows the time in the comment's header, above its text, and leaves
+			// the copy button clear.
 			const pin = (await marker.boundingBox())!;
-			expect(pin.x).toBeGreaterThanOrEqual(card.x + card.width);
-			expect(pin.x + pin.width).toBeLessThanOrEqual(viewport.width);
+			const copy = (await row.getByTestId('comment-copy').boundingBox())!;
+			const body = (await row.getByText('Finding 0.').boundingBox())!;
+			expect(pin.x + pin.width).toBeLessThanOrEqual(copy.x);
+			expect(pin.y + pin.height).toBeLessThanOrEqual(body.y);
+
+			// "Next" follows the comment count on the same line, inside the screen.
+			const count = (await page.getByTestId('thread-comment-count').boundingBox())!;
+			const chip = (await next.boundingBox())!;
+			expect(chip.x).toBeGreaterThan(count.x + count.width);
+			expect(chip.y).toBeLessThan(count.y + count.height);
+			expect(chip.x + chip.width).toBeLessThanOrEqual(viewport.width);
 
 			// Scroll the line itself into view → seen. Re-scroll each poll so Virtuoso's
 			// post-mount height growth can't leave it short of the viewport.
-			const widthBefore = (await row.boundingBox())!.width;
+			const sizeBefore = (await row.boundingBox())!;
 			await expect
 				.poll(
 					async () => {
@@ -208,9 +217,61 @@ test.describe('Inbox notification read-on-view', () => {
 				)
 				.toBe(false);
 			await expect(next).toHaveCount(0);
-			// The marker goes and its strip stays, so nothing reflows under the reader.
+			// The marker goes and the comment keeps its size, so nothing moves under the reader.
 			await expect(row).toHaveAttribute('data-ask-seen', 'true');
-			expect((await row.boundingBox())!.width).toBe(widthBefore);
+			await expect(marker).toHaveCount(0);
+			const sizeAfter = (await row.boundingBox())!;
+			expect(sizeAfter.width).toBe(sizeBefore.width);
+			expect(sizeAfter.height).toBe(sizeBefore.height);
 		});
 	}
+
+	test('the side list of asks keeps to a capped height and scrolls to the rest', async ({
+		sharedPage: page,
+		sharedWorkspace,
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 900 });
+		const { token } = sharedWorkspace;
+		const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+		const projRes = await createProjectAndClearPlanning(page, '', token, {
+			name: uniqueName('Inbox AskList'),
+			description: 'Ask list spec.',
+		});
+		const project = ((await projRes.json()) as { data: { id: string; slug: string } }).data;
+		const agentsRes = await page.request.get(`/api/projects/${project.slug}/agents`, { headers });
+		const agents = ((await agentsRes.json()) as { data: Array<{ id: string }> }).data;
+		const taskRes = await page.request.post(`/api/projects/${project.slug}/tasks`, {
+			headers,
+			data: { project_id: project.id, title: 'Many asks', assignee_id: agents[0].id },
+		});
+		const task = ((await taskRes.json()) as { data: { id: string; identifier: string } }).data;
+		const apiKey = await mintApiKey(page, token);
+		for (let i = 1; i <= 8; i++) {
+			await mcpCreateComment(page, apiKey, project.slug, task.id, `@admin decide point ${i}.`);
+		}
+
+		// A hidden tab reads nothing, so every ask stays on the list.
+		await page.addInitScript(() => {
+			Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+		});
+		await page.goto(`/projects/${project.slug}/tasks/${task.identifier.toLowerCase()}`);
+		await waitForPageLoad(page);
+
+		const items = page.getByTestId('task-asks-item');
+		await expect(items).toHaveCount(8);
+		const list = page.getByTestId('task-asks').locator('ul');
+		const { shown, full } = await list.evaluate((el) => ({
+			shown: el.clientHeight,
+			full: el.scrollHeight,
+		}));
+		expect(full).toBeGreaterThan(shown);
+		await expect(items.last()).not.toBeInViewport();
+		await items.last().scrollIntoViewIfNeeded();
+		await expect(items.last()).toBeInViewport();
+
+		// The cards are outlined in the accent, which a plain border utility would lose to
+		// the stylesheet's own border colour.
+		const plain = await list.evaluate((el) => getComputedStyle(el).borderTopColor);
+		await expect(items.last()).not.toHaveCSS('border-top-color', plain);
+	});
 });

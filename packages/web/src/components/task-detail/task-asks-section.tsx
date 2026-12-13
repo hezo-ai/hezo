@@ -5,7 +5,11 @@ import { askLine } from '../../lib/inbox-row-kind';
 import { jumpToComment } from '../comment-renderers';
 import { RelativeTime } from '../ui/relative-time';
 
-/** The asks still to be seen on this task, each a jump to its comment. Nothing when none are left. */
+/**
+ * The asks still to be seen on this task, each a jump to its comment. The list
+ * keeps to a few cards' height and scrolls, so the panel below it stays in
+ * reach; a viewed ask leaves and the next ones move up. Nothing when none are left.
+ */
 export function TaskAsksSection({
 	asks,
 	onJump,
@@ -28,23 +32,18 @@ export function TaskAsksSection({
 			<span className="mb-1 block font-medium uppercase tracking-wider text-text-3">
 				{t('tasks.asks.title')} ({asks.length})
 			</span>
-			<ul className="flex flex-col gap-1">
-				{asks.map(({ ask, number }) => (
+			<ul className="scrollbar-visible flex max-h-60 flex-col gap-1 overflow-y-auto overscroll-contain">
+				{asks.map(({ ask }) => (
 					<li key={ask.id}>
 						<button
 							type="button"
 							onClick={jump(ask.comment_public_id)}
 							data-testid="task-asks-item"
-							className="flex w-full cursor-pointer gap-2 rounded-md border border-border bg-surface p-2 text-left transition-colors hover:bg-surface-2"
+							className="block w-full cursor-pointer rounded-md border border-accent! bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))] p-2 text-left transition-colors hover:bg-accent-soft"
 						>
-							<span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-accent-solid text-[10px] font-semibold tabular-nums text-accent-solid-fg">
-								{number}
-							</span>
-							<span className="min-w-0">
-								<span className="font-medium text-text-1">{ask.author_display_name}</span>{' '}
-								<RelativeTime iso={ask.created_at} compact alwaysRelative className="text-text-3" />
-								<span className="line-clamp-3 break-words text-text-2">{askLine(ask, i18n)}</span>
-							</span>
+							<span className="font-medium text-text-1">{ask.author_display_name}</span>{' '}
+							<RelativeTime iso={ask.created_at} compact alwaysRelative className="text-text-3" />
+							<span className="line-clamp-3 break-words text-text-2">{askLine(ask, i18n)}</span>
 						</button>
 					</li>
 				))}

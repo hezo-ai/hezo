@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "任何人都可以在右侧面板中把单个任务切换到另一种视图。该切换在页面重新加载前有效。",
 	"taskView.resetsOnReload": "重新加载后恢复默认视图",
 	"taskView.title": "任务视图",
-	"tasks.asks.marker": "第 {index} 项请求（共 {total} 项），等待您处理",
+	"tasks.asks.marker": "等待您处理",
 	"tasks.asks.next": "下一项",
 	"tasks.asks.title": "请求",
 	"tasks.blockedBy.showSubTasks": "显示子任务",

@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "누구나 오른쪽 패널에서 개별 작업을 다른 보기로 전환할 수 있습니다. 이 전환은 새로 고침 전까지만 유지됩니다.",
 	"taskView.resetsOnReload": "새로 고치면 기본 보기로 돌아갑니다",
 	"taskView.title": "작업 보기",
-	"tasks.asks.marker": "요청 {index}/{total}, 확인이 필요해요",
+	"tasks.asks.marker": "확인이 필요해요",
 	"tasks.asks.next": "다음",
 	"tasks.asks.title": "요청",
 	"tasks.blockedBy.showSubTasks": "하위 작업 보기",

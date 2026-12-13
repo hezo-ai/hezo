@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Vem som helst kan växla en enskild uppgift till den andra vyn från panelen till höger. Växlingen gäller tills sidan laddas om.",
 	"taskView.resetsOnReload": "Tillbaka till standardvyn när sidan laddas om",
 	"taskView.title": "Uppgiftsvy",
-	"tasks.asks.marker": "Förfrågan {index} av {total}, väntar på dig",
+	"tasks.asks.marker": "Väntar på dig",
 	"tasks.asks.next": "Nästa",
 	"tasks.asks.title": "Förfrågningar",
 	"tasks.blockedBy.showSubTasks": "Visa deluppgifter",

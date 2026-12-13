@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Iedereen kan één taak vanaf de rechterbalk naar de andere weergave omzetten. Die keuze geldt tot de pagina opnieuw wordt geladen.",
 	"taskView.resetsOnReload": "Terug naar de standaardweergave na herladen",
 	"taskView.title": "Taakweergave",
-	"tasks.asks.marker": "Verzoek {index} van {total}, wacht op je",
+	"tasks.asks.marker": "Wacht op je",
 	"tasks.asks.next": "Volgende",
 	"tasks.asks.title": "Verzoeken",
 	"tasks.blockedBy.showSubTasks": "Subtaken tonen",

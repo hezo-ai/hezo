@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Każdy może przełączyć pojedyncze zadanie na drugi widok z panelu po prawej. To przełączenie działa do ponownego wczytania strony.",
 	"taskView.resetsOnReload": "Po odświeżeniu wraca do widoku domyślnego",
 	"taskView.title": "Widok zadania",
-	"tasks.asks.marker": "Prośba {index} z {total}, czeka na ciebie",
+	"tasks.asks.marker": "Czeka na ciebie",
 	"tasks.asks.next": "Następna",
 	"tasks.asks.title": "Prośby",
 	"tasks.blockedBy.showSubTasks": "Pokaż podzadania",

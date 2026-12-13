@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Chacun peut basculer une tâche vers l'autre affichage depuis le volet de droite. Ce choix dure jusqu'au rechargement de la page.",
 	"taskView.resetsOnReload": "Retour à l'affichage par défaut au rechargement",
 	"taskView.title": "Affichage des tâches",
-	"tasks.asks.marker": "Demande {index} sur {total}, vous attend",
+	"tasks.asks.marker": "Vous attend",
 	"tasks.asks.next": "Suivante",
 	"tasks.asks.title": "Demandes",
 	"tasks.blockedBy.showSubTasks": "Afficher les sous-tâches",

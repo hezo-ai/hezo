@@ -1203,7 +1203,7 @@
 	"taskView.railNote": "Cualquiera puede cambiar una tarea concreta a la otra vista desde la barra derecha. Ese cambio dura hasta que se recargue la página.",
 	"taskView.resetsOnReload": "Vuelve a la vista predeterminada al recargar",
 	"taskView.title": "Vista de la tarea",
-	"tasks.asks.marker": "Solicitud {index} de {total}, te espera",
+	"tasks.asks.marker": "Te espera",
 	"tasks.asks.next": "Siguiente",
 	"tasks.asks.title": "Solicitudes",
 	"tasks.blockedBy.showSubTasks": "Mostrar subtareas",
