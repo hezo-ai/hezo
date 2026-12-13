@@ -364,6 +364,55 @@ export function useTaskDependencies(projectId: string, taskId: string) {
 	});
 }
 
+/** How many direct children the task page fetches; the card pages through them client-side. */
+export const SUB_TASK_FETCH_LIMIT = 200;
+
+/** The direct children of a task, as the task page lists them. `parentTaskId` is the UUID. */
+export function useSubTasks(projectId: string, parentTaskId: string) {
+	return useTasks(
+		projectId,
+		parentTaskId
+			? { parent_task_id: parentTaskId, per_page: String(SUB_TASK_FETCH_LIMIT) }
+			: undefined,
+		{ enabled: !!parentTaskId },
+	);
+}
+
+export interface TaskBlockers {
+	/** Blockers that are listed in this task's sub-task card, keyed by the sub-task's id. */
+	subTasks: ReadonlyMap<string, TaskDependency>;
+	/** Every other blocker, which only the "Blocked by" section shows. */
+	others: TaskDependency[];
+	/** Every blocker, of either kind. */
+	total: number;
+}
+
+/**
+ * The task's blockers, split by whether the sub-task card already lists them,
+ * so each blocking task is drawn once: tagged in the card, or under "Blocked by".
+ * A blocker counts as a sub-task only when the card's own fetch holds it, so one
+ * past that fetch still has a row. `undefined` until both queries have answered.
+ */
+export function useTaskBlockers(
+	projectId: string,
+	taskSlug: string,
+	taskUuid: string,
+): TaskBlockers | undefined {
+	const { data: deps } = useTaskDependencies(projectId, taskSlug);
+	const { data: subTasks } = useSubTasks(projectId, taskUuid);
+	return useMemo(() => {
+		if (!deps || !subTasks) return undefined;
+		const subTaskIds = new Set(subTasks.data.map((s) => s.id));
+		const bySubTask = new Map<string, TaskDependency>();
+		const others: TaskDependency[] = [];
+		for (const d of deps) {
+			if (subTaskIds.has(d.blocked_by_task_id)) bySubTask.set(d.blocked_by_task_id, d);
+			else others.push(d);
+		}
+		return { subTasks: bySubTask, others, total: deps.length };
+	}, [deps, subTasks]);
+}
+
 export function useAddDependency(projectId: string, taskId: string) {
 	return useMutation({
 		mutationFn: (blockedByTaskId: string) =>

@@ -216,13 +216,20 @@ function TaskDetailView({ projectId, taskId }: { projectId: string; taskId: stri
 					<SubTasksSection
 						projectId={projectId}
 						parentTaskId={task.id}
+						parentTaskSlug={taskId}
 						parentIdentifier={task.identifier}
 						taskProjectSlug={taskProjectSlug}
 						open={sections.open[TaskSection.SubTasks]}
 						onOpenChange={(open) => sections.setOpen(TaskSection.SubTasks, open)}
 					/>
 
-					<DependenciesSection projectId={projectId} taskId={taskId} />
+					<DependenciesSection
+						projectId={projectId}
+						taskId={taskId}
+						taskUuid={task.id}
+						subTasksOpen={sections.open[TaskSection.SubTasks]}
+						onShowSubTasks={() => sections.setOpen(TaskSection.SubTasks, true)}
+					/>
 
 					<div className="border-t border-border pt-4">
 						<CommentsSection
