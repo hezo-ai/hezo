@@ -12,7 +12,8 @@ Hezo organises agents like a company. A few roles coordinate; the rest do the wo
 
 The **CEO** is the global executive, and your main point of contact. There is
 exactly one CEO, and it lives in [HQ](/docs/concepts/projects-and-teams#hq---the-home-team) -
-so it can see and act across every project. You chat with the CEO to get things done
+so it can see and act across every project, whether you ask in its chat or on a task in
+any project. You chat with the CEO to get things done
 across the whole instance:
 
 - **New projects** - describe a new project in the chat, or send the **New project** form

@@ -1,6 +1,27 @@
-import { AuthType, CAPTAIN_AGENT_SLUG, COACH_AGENT_SLUG, DEFAULT_TEAM_ID } from '@hezo/shared';
+import {
+	AuthType,
+	CAPTAIN_AGENT_SLUG,
+	CEO_AGENT_SLUG,
+	COACH_AGENT_SLUG,
+	DEFAULT_TEAM_ID,
+} from '@hezo/shared';
 import type { Db } from '../db/database';
 import type { AuthInfo } from './types';
+
+/**
+ * Whether a task run may name any project, or only the one it works in.
+ *
+ * Every run in HQ may, since HQ coordinates the rest. So may the CEO wherever its
+ * task lives: it is told it reaches every project, and its tasks live in all of
+ * them. Anyone else stays in the project they work in.
+ */
+export function runReachesEveryProject(run: {
+	agentSlug: string | null | undefined;
+	homeTeamId: string;
+	inHq: boolean;
+}): boolean {
+	return run.inHq || (run.agentSlug === CEO_AGENT_SLUG && run.homeTeamId === DEFAULT_TEAM_ID);
+}
 
 export async function isCoach(db: Db, auth: AuthInfo): Promise<boolean> {
 	if (auth.type !== AuthType.Agent) return false;

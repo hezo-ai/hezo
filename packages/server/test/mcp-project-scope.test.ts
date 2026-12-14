@@ -269,6 +269,59 @@ describe('MCP cross-team CEO — instance-wide discovery', () => {
 	});
 });
 
+describe('MCP project scope — CEO task run inside a project', () => {
+	let ceoRunToken: string;
+
+	beforeAll(async () => {
+		const ceo = await db.query<{ id: string }>(
+			`SELECT m.id FROM members m JOIN member_agents ma ON ma.id = m.id
+			 WHERE ma.slug = 'ceo' AND m.team_id = $1`,
+			[DEFAULT_TEAM_ID],
+		);
+		const minted = await mintAgentToken(db, masterKeyManager, ceo.rows[0].id, teamAId, taskInAId, {
+			projectId: projectAId,
+			crossProject: true,
+		});
+		ceoRunToken = minted.token;
+	});
+
+	it('reads another project it names', async () => {
+		const rows = (await callMcpList(ceoRunToken, 'list_tasks', { project: projectBId })) as Array<{
+			id: string;
+		}>;
+		expect(rows.map((row) => row.id)).toContain(taskInBId);
+	});
+
+	it('still acts in its own project when it names none', async () => {
+		const rows = (await callMcpList(ceoRunToken, 'list_tasks', {})) as Array<{
+			project_id: string;
+		}>;
+		expect(rows.length).toBeGreaterThan(0);
+		for (const row of rows) expect(row.project_id).toBe(projectAId);
+	});
+
+	// Deciding for a team is the admin's, or HQ's. Reach is not that authority.
+	it('cannot decide a team-wide approval, its own team`s or another`s', async () => {
+		for (const teamId of [teamAId, teamBId]) {
+			const approval = await db.query<{ id: string }>(
+				`INSERT INTO approvals (team_id, type, payload)
+				 VALUES ($1, 'strategy'::approval_type, '{}'::jsonb) RETURNING id`,
+				[teamId],
+			);
+			const result = (await callMcp(ceoRunToken, 'resolve_approval', {
+				approval_id: approval.rows[0].id,
+				status: 'approved',
+			})) as { error: string };
+			expect(result.error).toMatch(/Access denied/);
+			const { rows } = await db.query<{ status: string }>(
+				'SELECT status FROM approvals WHERE id = $1',
+				[approval.rows[0].id],
+			);
+			expect(rows[0].status).toBe('pending');
+		}
+	});
+});
+
 describe('MCP project scope — admin / api-key auth bypasses the check', () => {
 	it('admin token can read tasks from any project (regression guard)', async () => {
 		const a = (await callMcp(adminToken, 'get_task', {

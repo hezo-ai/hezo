@@ -4976,7 +4976,9 @@ export function registerTools(
 			} else {
 				const denied = await authorizeTeam(db, auth, approvalTeamId);
 				if (denied) return { error: denied };
-				if (auth.type === AuthType.Agent && !auth.crossProject) {
+				// Reading every project is not deciding for every team. A run settles these
+				// from HQ or the CEO's chat, never from inside the team that asked.
+				if (auth.type === AuthType.Agent && !auth.crossTeam && auth.teamId !== DEFAULT_TEAM_ID) {
 					return { error: 'Access denied: run is not scoped to resolve this approval' };
 				}
 			}

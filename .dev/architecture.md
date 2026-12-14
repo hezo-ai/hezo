@@ -1608,7 +1608,11 @@ not the binary.
 **Cross-team execution (the run-team split).** CEO/Coach are HQ members but act inside
 other teams' projects. A run is scoped to the **task's project team** ("run team") — JWT,
 `HEZO_TEAM_ID`, MCP, skills, git identity, container — while the agent's **system prompt**
-loads from its **home** team (HQ). For an ordinary agent the two coincide. Auth needs no
+loads from its **home** team (HQ). For an ordinary agent the two coincide. The CEO's run
+keeps that scope as its default and may also name any other project, wherever its task
+lives (`runReachesEveryProject`); every other agent has that reach only in HQ. Reach is not
+authority to decide: a team-wide approval is settled from HQ or the CEO's chat, never from
+a run inside a project. Auth needs no
 membership check: the agent JWT is validated against the `heartbeat_runs` row
 `(run_id, member_id, team_id)`, so an HQ member legitimately operates run-team-scoped.
 
@@ -6761,7 +6765,8 @@ password** while signed in).
   admin-equivalent for data and instance settings but **not** for managing API keys
   themselves — minting, approving, and revoking stay human-superuser-only. Having no home
   project, a key must name the `project` on project-scoped tools.
-- **Agent JWT** — minted per run, carrying `{ member_id, team_id, run_id, project_id, cross_project, exp }`. Validated
+- **Agent JWT** — minted per run, carrying `{ member_id, team_id, run_id, project_id, cross_project, exp }`.
+  `cross_project` is true for any run in HQ and for the CEO's run in any project. Validated
   on every call against the **`heartbeat_runs` row** (`id=run_id`, member/team match,
   status `running`); when the run finalizes the token is rejected on the next call —
   revocation for free, no token store.
