@@ -5,6 +5,7 @@ import {
 	AiAuthMethod,
 	AiProvider,
 	ContainerStatus,
+	DEFAULT_TEAM_ID,
 	formatContainerMetaLogLine,
 	HeartbeatRunStatus,
 	KIMI_DEFAULT_MODEL,
@@ -1244,6 +1245,51 @@ describe('runAgent', () => {
 		expect(capturedEnv.some((e: string) => e.startsWith('HEZO_TASK_ID='))).toBe(true);
 
 		expect(capturedUser).toBe('node');
+	});
+
+	// The token is what Hezo checks on every call, so this is the reach the agent has.
+	it.each([
+		{ who: 'the CEO', slug: 'ceo', reaches: true },
+		{ who: 'the Coach', slug: 'coach', reaches: false },
+		{ who: 'a project agent', slug: null, reaches: false },
+	])('gives $who a token that names other projects: $reaches', async ({ slug, reaches }) => {
+		let env: string[] = [];
+		const docker = createMockDocker({
+			execCreate: async (_containerId: string, opts: any) => {
+				if ((opts.Env ?? []).some((e: string) => e.startsWith('HEZO_AGENT_TOKEN='))) env = opts.Env;
+				return 'exec-reach';
+			},
+			execStart: async () => ({ stdout: 'ok', stderr: '' }),
+			execInspect: async () => ({ ExitCode: 0, Running: false, Pid: 0 }),
+		});
+		const deps: RunnerDeps = {
+			db,
+			docker,
+			masterKeyManager,
+			serverPort: 3100,
+			dataDir: testDataDir,
+			logs: new LogStreamBroker(),
+		};
+		let agent = makeAgent();
+		if (slug) {
+			const hq = await db.query<{ id: string }>(
+				`SELECT m.id FROM members m JOIN member_agents ma ON ma.id = m.id
+				 WHERE ma.slug = $1 AND m.team_id = $2`,
+				[slug, DEFAULT_TEAM_ID],
+			);
+			agent = { ...agent, id: hq.rows[0].id, team_id: DEFAULT_TEAM_ID };
+		}
+
+		await runAgent(deps, agent, makeTask(), makeProject());
+
+		const token = env.find((e) => e.startsWith('HEZO_AGENT_TOKEN='))?.split('=')[1] ?? '';
+		const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+		expect(claims).toMatchObject({
+			member_id: agent.id,
+			project_id: projectId,
+			team_id: teamId,
+			cross_project: reaches,
+		});
 	});
 
 	it('injects Run Context with the project slug and current task into the system prompt', async () => {

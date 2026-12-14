@@ -50,6 +50,7 @@ import type { MasterKeyManager } from '../crypto/master-key';
 import type { Db } from '../db/database';
 import { appendRunLogChunks, type RunUsageSnapshot, runLogLengthSql } from '../db/run-log-chunks';
 import type { DomainEventBus } from '../events/bus';
+import { runReachesEveryProject } from '../lib/agent-roles';
 import { signAgentAssetUrl } from '../lib/asset-urls';
 import { trackBackground } from '../lib/background';
 import { broadcastProjectUpdate, broadcastRowChange } from '../lib/broadcast';
@@ -1181,11 +1182,13 @@ async function buildRunContext(
 	// The agent's stored system prompt lives under its home team (HQ for the
 	// instance CEO/Coach), which can differ from the run team when an instance
 	// agent works inside another team's project.
-	const homeTeam = await deps.db.query<{ team_id: string }>(
-		'SELECT team_id FROM members WHERE id = $1',
+	const home = await deps.db.query<{ team_id: string; slug: string | null }>(
+		`SELECT m.team_id, ma.slug FROM members m
+		 LEFT JOIN member_agents ma ON ma.id = m.id
+		 WHERE m.id = $1`,
 		[agent.id],
 	);
-	const homeTeamId = homeTeam.rows[0]?.team_id ?? runTeamId;
+	const homeTeamId = home.rows[0]?.team_id ?? runTeamId;
 	const storedPrompt = await getAgentSystemPrompt(deps.db, homeTeamId, agent.id);
 	let resolvedPrompt = await resolveSystemPrompt(deps.db, storedPrompt, {
 		teamId: runTeamId,
@@ -1216,7 +1219,11 @@ async function buildRunContext(
 		runTeamId,
 		heartbeatRunId,
 		project.id,
-		project.is_internal,
+		runReachesEveryProject({
+			agentSlug: home.rows[0]?.slug,
+			homeTeamId,
+			inHq: project.is_internal,
+		}),
 	);
 	const effort = resolveEffort(wakeupPayload?.effort, agent.default_effort);
 	const effortApplication = applyEffortToRuntime(runtimeType, effort);
