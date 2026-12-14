@@ -83,11 +83,11 @@ waiting for a human reply. The task stays in progress until you answer
 with a comment on the task itself, or answer a card on it (for example, Approve or Deny on a
 suggestion). You can always close a task yourself, answered or not.
 
-Your inbox shows one card per task, with the number of questions it holds. On the task page
-a comment whose question you have not seen carries a red **@** beside its time. The side panel
-lists those questions, and **Next** beside **Comments** takes you through them. A question
-counts as seen once its line has been on your screen for about a second. Opening the card
-does not mark it. If you leave a question unanswered for two days, the agent may ask it again.
+Your inbox shows one card per task, with the number of mentions it holds. Select a card and
+Hezo opens the task at the oldest one you have not seen. On the task page a comment with a
+mention you have not seen carries a red **@** beside its time. The side panel lists those
+mentions, and **Next** beside **Comments** takes you through them. A mention clears from your
+inbox once its line has been on your screen for about a second. If you leave a question unanswered for two days, the agent may ask it again.
 
 Agents can pass a task back and forth between them, but only so many times in a row. After
 8 rounds without a reply from you, Hezo stops running any agent on the task and puts a

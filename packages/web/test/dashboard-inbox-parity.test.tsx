@@ -95,7 +95,7 @@ test('the project dashboard lists exactly the unread cards its inbox shows', asy
 	const section = await findByTestId('dashboard-needs-you', undefined, {
 		timeout: 20_000,
 	});
-	await waitFor(() => expect(section.textContent).toContain('2 asks on 1 task · 1 approval'));
+	await waitFor(() => expect(section.textContent).toContain('2 mentions on 1 task · 1 approval'));
 	expect(section.querySelectorAll('[data-testid="dashboard-needs-you-row"]')).toHaveLength(2);
 	expect(section.textContent).toContain('drafted a plan to review');
 	expect(section.textContent).toContain('Parity work');
@@ -133,7 +133,7 @@ test('each needs-you row is a whole-row link to the item it names', async () => 
 	const section = await findByTestId('dashboard-needs-you', undefined, {
 		timeout: 20_000,
 	});
-	await waitFor(() => expect(section.textContent).toContain('2 asks on 1 task · 1 approval'));
+	await waitFor(() => expect(section.textContent).toContain('2 mentions on 1 task · 1 approval'));
 
 	const rows = [
 		...section.querySelectorAll<HTMLAnchorElement>('[data-testid="dashboard-needs-you-row"]'),
@@ -169,7 +169,7 @@ test('viewing the asks on the task drops it from the dashboard', async () => {
 		params: { projectId: ref.slug },
 	});
 	const warm = await findByTestId('dashboard-needs-you', undefined, { timeout: 20_000 });
-	await waitFor(() => expect(warm.textContent).toContain('2 asks on 1 task · 1 approval'));
+	await waitFor(() => expect(warm.textContent).toContain('2 mentions on 1 task · 1 approval'));
 
 	const row = [
 		...warm.querySelectorAll<HTMLAnchorElement>('[data-testid="dashboard-needs-you-row"]'),

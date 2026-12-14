@@ -115,6 +115,63 @@ test.describe('Inbox deep-link scroll', () => {
 		expect(top as number).toBeLessThan(200);
 	});
 
+	test('a thread that changes in the middle of the jump does not strand it', async ({
+		sharedPage: page,
+		sharedWorkspace,
+	}) => {
+		test.setTimeout(60_000);
+		await page.setViewportSize({ width: 1280, height: 900 });
+		const { project, task, created } = await seedTaskWithComments(page, sharedWorkspace.token, 30);
+		const target = created[15];
+		await page.goto(`/projects/${project.slug}/tasks/${task.identifier.toLowerCase()}`);
+		await waitForPageLoad(page);
+		await expect(page.getByTestId('comments-list')).toBeAttached({ timeout: 20_000 });
+
+		// Hold the thread's next refetch, so that it arrives once the jump has begun.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const isThread = (url: URL) =>
+			url.pathname.endsWith('/comments') && !url.searchParams.has('ids');
+		await page.route(isThread, async (route) => {
+			if (route.request().method() !== 'GET') return route.continue();
+			const response = await route.fetch();
+			await held;
+			await route.fulfill({ response });
+		});
+		const refetch = page.waitForRequest(
+			(req) => req.method() === 'GET' && isThread(new URL(req.url())),
+		);
+		await page.request.post(`/api/projects/${project.slug}/tasks/${task.id}/comments`, {
+			headers: { Authorization: `Bearer ${sharedWorkspace.token}` },
+			data: { content_type: 'text', content: { text: 'a late comment' } },
+		});
+		await refetch;
+
+		// Resolves as the jump's first adjustment moves the page.
+		await page.evaluate(
+			(id) =>
+				new Promise<void>((resolve) => {
+					document
+						.querySelector('main')
+						?.addEventListener('scroll', () => setTimeout(resolve, 20), { once: true });
+					window.location.hash = `comment-${id}`;
+				}),
+			target.public_id,
+		);
+		release();
+
+		await expect
+			.poll(() => page.evaluate(() => window.location.hash), { timeout: 15_000 })
+			.toBe('');
+		const top = await targetTopWithinMain(page, target.public_id);
+		expect(top).not.toBeNull();
+		expect(top as number).toBeGreaterThanOrEqual(0);
+		expect(top as number).toBeLessThan(200);
+		await page.unroute(isThread);
+	});
+
 	test('a user scroll during the deep-link is honoured, not fought', async ({
 		sharedPage: page,
 		sharedWorkspace,

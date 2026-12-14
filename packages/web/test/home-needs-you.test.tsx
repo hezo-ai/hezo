@@ -116,7 +116,7 @@ test('a task with an unread ask renders as a row linking to the comment that ask
 	const section = await findByTestId('home-needs-you', undefined, { timeout: 20_000 });
 	expect(section.textContent).toContain('Confirm the rollout window');
 	const row = await findByTestId('home-needs-you-row');
-	expect(row.textContent).toContain('1 ask');
+	expect(row.textContent).toContain('1 mention');
 	expect(row.textContent).toContain('Decision Task');
 	expect(row.getAttribute('href')).toContain('#comment-');
 });

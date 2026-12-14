@@ -249,7 +249,7 @@ test('several asks on one task share a card that counts them and opens the oldes
 
 	const cards = await findAllByTestId('ask-group-card', undefined, { timeout: 10_000 });
 	expect(cards).toHaveLength(1);
-	expect((await findByTestId('ask-group-count')).textContent).toBe('2 asks');
+	expect((await findByTestId('ask-group-count')).textContent).toBe('2 mentions');
 	expect((await findByTestId('ask-group-age')).textContent).toBe(
 		'Oldest 2 days ago · Latest 1 day ago',
 	);
