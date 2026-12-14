@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.87.0 - 2026-12-14
+
+### Features
+
+- **tasks:** teach agents to ask clearly and group a feature's tasks ([#1251](https://github.com/hezo-ai/hezo/pull/1251))
+- **inbox:** group asks by task and let a task be superseded ([#1250](https://github.com/hezo-ai/hezo/pull/1250))
+- **comments:** show Coach review notes apart and route replies to the team ([#1248](https://github.com/hezo-ai/hezo/pull/1248))
+- **web:** show a blocking sub-task once on the task page ([#1249](https://github.com/hezo-ai/hezo/pull/1249))
+
+### Bug Fixes
+
+- **web:** call what waits in the inbox a mention ([#1253](https://github.com/hezo-ai/hezo/pull/1253))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.86.0...0.87.0
+
 ## 0.86.0 - 2026-12-12
 
 ### Features
