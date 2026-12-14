@@ -138,6 +138,10 @@ describe('message catalogs', () => {
 		// A name, a colon and the name's own words. French spaces the colon and
 		// Chinese writes it full width; everywhere else it is the English shape.
 		'needsYou.askLine': ['de', 'es', 'it', 'ja', 'ko', 'nl', 'pl', 'pt-BR', 'sv'],
+		// "Mention" is the French word too; every other language has its own.
+		'ask.count.one': ['fr'],
+		'ask.count.other': ['fr'],
+		'tasks.asks.title': ['fr'],
 		'nav.documents': ['fr'],
 		'nav.home': ['it'],
 		'theme.system': ['de', 'sv'],

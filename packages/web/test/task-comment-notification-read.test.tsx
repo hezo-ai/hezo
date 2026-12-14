@@ -195,7 +195,7 @@ test('each ask marks its comment header, with a place in the side list, and a st
 	const highlighted = () =>
 		document.querySelector('[data-comment-highlighted="true"]')?.id.replace('comment-', '');
 	const next = await findByTestId('ask-next');
-	expect(next.textContent).toContain('2 asks');
+	expect(next.textContent).toContain('2 mentions');
 	// In order, then round to the first again.
 	for (const expected of [ctx!.asks[0], ctx!.asks[1], ctx!.asks[0]]) {
 		await user.click(next);

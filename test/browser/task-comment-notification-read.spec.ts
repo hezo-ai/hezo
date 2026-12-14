@@ -95,7 +95,7 @@ test.describe('Inbox notification read-on-view', () => {
 			await page.goto(`/projects/${project.slug}/inbox`);
 			const inboxCard = page.getByTestId('ask-group-card');
 			await expect(inboxCard).toHaveCount(1, { timeout: 20_000 });
-			await expect(inboxCard.getByTestId('ask-group-count')).toHaveText('2 asks');
+			await expect(inboxCard.getByTestId('ask-group-count')).toHaveText('2 mentions');
 			const plain = await inboxCard.evaluate((el) => getComputedStyle(el).borderTopColor);
 			await expect(inboxCard).not.toHaveCSS('border-left-color', plain);
 
@@ -115,7 +115,7 @@ test.describe('Inbox notification read-on-view', () => {
 			// "Next" lands on the top of the long comment. Its header and marker are on
 			// screen and its ask is not, so it stays unseen well past the time a read takes.
 			const next = page.getByTestId('ask-next');
-			await expect(next).toContainText('1 ask');
+			await expect(next).toContainText('1 mention');
 			await next.click();
 			const row = page.locator('[data-testid="ask-row"]', { hasText: 'Finding 0.' });
 			await expect(row.getByText('Finding 0.')).toBeInViewport({ timeout: 10_000 });

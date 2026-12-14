@@ -189,7 +189,7 @@ test('"Oldest" ranks a task by its longest wait, not by its newest ask', async (
 		params: { projectId: ref.slug },
 		search: { sort: InboxSortOrder.Oldest },
 	});
-	await waitFor(() => expect(counts()).toEqual(['2 asks', '1 ask']), { timeout: 15_000 });
+	await waitFor(() => expect(counts()).toEqual(['2 mentions', '1 mention']), { timeout: 15_000 });
 });
 
 test('an invalid sort search param falls back to newest first', async () => {
