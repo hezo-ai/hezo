@@ -81,9 +81,9 @@
 				"testing",
 				"security review"
 			],
-			"version": 40,
+			"version": 41,
 			"roster_count": 10,
-			"latest_notes": "Coding roles now prepare the repositories they need with prepare_repos, since a run no longer checks them out before it starts, and read the repository instruction files it lists. QA checks out the branch the same way. A catch-up merge conflict now shows in the notes prepare_repos returns. The repository guidance now says git uses HTTPS and points to the GitHub connector's tools."
+			"latest_notes": "The Architect now files one task per feature, with the build, both reviews and the deploy as its sub-tasks, so a feature is one line on the board. QA files one cleanup task for each area it reviews, not one per finding, and titles it by its result."
 		},
 		{
 			"slug": "influencer",
@@ -217,9 +217,9 @@
 				"insider activity",
 				"price target"
 			],
-			"version": 31,
+			"version": 32,
 			"roster_count": 6,
-			"latest_notes": "The Captain's team coherence review now opens only when the roster changes. An edit to a system prompt, a role description or the Custom Prompt no longer opens one."
+			"latest_notes": "The Captain now names the stock or sector in the title of a task that covers one, so two research tasks can be told apart on the board. Standing tasks, team contexts and prompts still leave tickers out."
 		}
 	]
 }

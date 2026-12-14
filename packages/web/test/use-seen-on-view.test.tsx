@@ -15,8 +15,11 @@ const SCREEN = 800;
 const LONG_ENOUGH_MS = 5000;
 
 let scrollTo: (shown: number, height: number) => void;
+/** The element whose place on screen decides whether the ask was seen. */
+let watched: Element | null;
 
 beforeEach(() => {
+	watched = null;
 	vi.useFakeTimers();
 	vi.stubGlobal(
 		'IntersectionObserver',
@@ -41,8 +44,12 @@ beforeEach(() => {
 					]);
 				};
 			}
-			observe() {}
-			unobserve() {}
+			observe(target: Element) {
+				watched = target;
+			}
+			unobserve() {
+				watched = null;
+			}
 			disconnect() {}
 		},
 	);
@@ -56,8 +63,25 @@ afterEach(() => {
 
 function Ask({ onSeen }: { onSeen: () => void }) {
 	const ref = useRef<HTMLDivElement>(null);
-	useSeenOnView(ref, { enabled: true, root: null, onSeen });
+	useSeenOnView(ref, { enabled: true, root: null, mentionIndex: null, onSeen });
 	return <div ref={ref}>An ask with no mention on show</div>;
+}
+
+/** Two mentions in the summary and one in the details, as a comment renders them. */
+function Comment({ mentionIndex, detailsOpen }: { mentionIndex: number; detailsOpen: boolean }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useSeenOnView(ref, { enabled: true, root: null, mentionIndex, onSeen: () => {} });
+	return (
+		<div ref={ref}>
+			<span data-admin-ask="">@admin pick one</span>
+			<span data-admin-ask="">cc @admin</span>
+			{detailsOpen ? (
+				<span data-admin-ask="">@admin in the details</span>
+			) : (
+				<div data-details-hidden="" />
+			)}
+		</div>
+	);
 }
 
 /** Scroll an ask up from below the screen until `shown` pixels of it are on screen. */
@@ -81,5 +105,20 @@ describe('useSeenOnView', () => {
 		render(<Ask onSeen={onSeen} />);
 		scrollIntoView(screens * SCREEN, SCREEN * 0.4);
 		expect(onSeen).not.toHaveBeenCalled();
+	});
+
+	it('watches the mention that asks, not a later one that copies the admin in', () => {
+		render(<Comment mentionIndex={0} detailsOpen />);
+		expect(watched?.textContent).toBe('@admin pick one');
+	});
+
+	it('watches nothing while the ask is inside collapsed details, and the ask once they open', async () => {
+		const { rerender } = render(<Comment mentionIndex={2} detailsOpen={false} />);
+		expect(watched).toBeNull();
+		await act(async () => {
+			rerender(<Comment mentionIndex={2} detailsOpen />);
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(watched?.textContent).toBe('@admin in the details');
 	});
 });

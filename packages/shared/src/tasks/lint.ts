@@ -75,15 +75,31 @@ export function titleTaskReferences(title: string): string[] {
 	return [...new Set(title.match(new RegExp(TASK_RE_SRC, 'g')) ?? [])];
 }
 
+/** A title reduced to what it has in common with another title for the same work. */
+export interface TitleTopic {
+	words: string;
+	references: string;
+}
+
 /**
- * What two titles for the same work have in common, or null for a title that
- * names one round of repeating work. Numbers and verbs stay: "Phase 1" is not
- * "Phase 2", and building a thing is not testing it.
+ * What a title is about, or null for one that names a round of repeating work.
+ * Numbers and verbs stay: "Phase 1" is not "Phase 2", and building a thing is
+ * not testing it.
  */
-export function duplicateTitleKey(title: string): string | null {
+export function titleTopic(title: string): TitleTopic | null {
 	if (LEADING_ROUND_RE.test(title)) return null;
-	const key = words(title.replace(new RegExp(TASK_RE_SRC, 'g'), ' '))
+	const topic = words(title.replace(new RegExp(TASK_RE_SRC, 'g'), ' '))
 		.filter((word) => !REPEAT_WORDS.has(word))
 		.join(' ');
-	return key || null;
+	return topic ? { words: topic, references: titleTaskReferences(title).sort().join(' ') } : null;
+}
+
+/**
+ * Whether two titles name the same work. One may point at a task the other
+ * leaves out, but two that point at different tasks are about those tasks:
+ * "Test BE-1" is not "Test BE-2".
+ */
+export function isSameTopic(a: TitleTopic, b: TitleTopic): boolean {
+	if (a.words !== b.words) return false;
+	return !a.references || !b.references || a.references === b.references;
 }

@@ -211,10 +211,15 @@ function HomePage() {
 	const asks = askGroups.filter((g) => g.unread_count > 0);
 
 	// Inbox cards waiting per project, used to rank projects into Active vs Other
-	// and to badge them.
+	// and to badge them. An approval that names no project, such as a skill
+	// proposal, waits in the inbox of every project its team runs.
 	const needsYouBySlug = new Map<string, number>();
-	for (const slug of [...approvals.map(approvalProjectSlug), ...asks.map((g) => g.project_slug)]) {
-		if (slug) needsYouBySlug.set(slug, (needsYouBySlug.get(slug) ?? 0) + 1);
+	const count = (slug: string) => needsYouBySlug.set(slug, (needsYouBySlug.get(slug) ?? 0) + 1);
+	for (const group of asks) count(group.project_slug);
+	for (const approval of approvals) {
+		const slug = approvalProjectSlug(approval);
+		if (slug) count(slug);
+		else for (const p of projects) if (p.team_id === approval.team_id) count(p.slug);
 	}
 
 	if (projectsLoading) {

@@ -1,18 +1,17 @@
-import { DASHBOARD_OUTCOME_LIMIT, TaskStatus } from '@hezo/shared';
+import { DASHBOARD_OUTCOME_LIMIT, OPEN_TASK_STATUSES, TaskStatus } from '@hezo/shared';
 import { Link } from '@tanstack/react-router';
 import { ChevronRight, ListTodo } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { type Task, useTasks } from '../../hooks/use-tasks';
 import { useI18n } from '../../lib/i18n';
-import { groupIntoOutcomes, type Outcome } from '../../lib/outcomes';
+import { groupIntoOutcomes, IN_FLIGHT_STATUSES, type Outcome } from '../../lib/outcomes';
 import { TaskRunDot } from '../task-run-dot';
 import { TaskStatusBadge } from '../task-status-badge';
 import { Badge } from '../ui/badge';
 import { Card } from '../ui/card';
 
-const IN_FLIGHT_STATUSES = [TaskStatus.InProgress, TaskStatus.Blocked].join(',');
-/** In-flight tasks read in one page. Past this the oldest wait behind the task list link. */
-const IN_FLIGHT_PAGE_SIZE = '100';
+/** Tasks read in one page. Past this the oldest wait behind the task list link. */
+const PAGE_SIZE = '100';
 
 function SubTaskRow({ projectId, task }: { projectId: string; task: Task }) {
 	return (
@@ -25,7 +24,7 @@ function SubTaskRow({ projectId, task }: { projectId: string; task: Task }) {
 			<TaskRunDot hasActiveRun={task.has_active_run} queuedWakeup={task.queued_wakeup} />
 			<span className="shrink-0 font-mono text-text-3">{task.identifier}</span>
 			<span className="min-w-0 flex-1 truncate text-text-1">{task.title}</span>
-			{task.status === TaskStatus.Blocked && <TaskStatusBadge status={task.status} />}
+			{task.status !== TaskStatus.InProgress && <TaskStatusBadge status={task.status} />}
 			{task.assignee_name && (
 				<span className="hidden shrink-0 text-text-3 sm:inline">{task.assignee_name}</span>
 			)}
@@ -102,8 +101,8 @@ function OutcomeRow({
 
 /**
  * The work in flight: every task in progress or blocked, folded under the
- * top-level task it belongs to, so the list reads as outcomes rather than steps.
- * The outcomes that need a person come first.
+ * top-level task it belongs to with the open tasks around it, so the list reads as
+ * outcomes rather than steps. The outcomes that need a person come first.
  */
 export function WorkInFlight({
 	projectId,
@@ -113,19 +112,23 @@ export function WorkInFlight({
 	blockedCount: number;
 }) {
 	const { t, plural } = useI18n();
-	const { data } = useTasks(projectId, {
-		status: IN_FLIGHT_STATUSES,
-		sort: 'updated_at:desc',
-		per_page: IN_FLIGHT_PAGE_SIZE,
-	});
-	const outcomes = groupIntoOutcomes(data?.data ?? []);
+	const page = { sort: 'updated_at:desc', per_page: PAGE_SIZE };
+	const { data } = useTasks(projectId, { ...page, status: IN_FLIGHT_STATUSES.join(',') });
+	// The tasks around them, which say where a sub-task belongs and how much of an
+	// outcome is left. Read apart, so a long backlog cannot crowd out work in flight.
+	const { data: open } = useTasks(projectId, { ...page, status: OPEN_TASK_STATUSES.join(',') });
+	const outcomes = useMemo(() => {
+		const tasks = [...(data?.data ?? []), ...(open?.data ?? [])];
+		return groupIntoOutcomes([...new Map(tasks.map((task) => [task.id, task])).values()]);
+	}, [data, open]);
+	const loaded = data !== undefined && open !== undefined;
 	const hasMore =
 		outcomes.length > DASHBOARD_OUTCOME_LIMIT || (data?.meta.total ?? 0) > (data?.data.length ?? 0);
 
 	// The outcome that leads the list when it first loads starts open. Remembered,
 	// so a live re-order moves rows without opening or closing any.
 	const firstRef = useRef<string | null>(null);
-	firstRef.current ??= outcomes[0]?.root.id ?? null;
+	if (loaded) firstRef.current ??= outcomes[0]?.root.id ?? null;
 	const [toggled, setToggled] = useState<Record<string, boolean>>({});
 	const isExpanded = (id: string) => toggled[id] ?? id === firstRef.current;
 
@@ -136,7 +139,7 @@ export function WorkInFlight({
 				<h2 className="text-[12.5px] font-medium text-text-1">
 					{t('dashboard.workInFlight.heading')}
 				</h2>
-				{outcomes.length > 0 && (
+				{loaded && outcomes.length > 0 && (
 					<span className="text-[12px] text-text-3">
 						{plural('dashboard.workInFlight.outcomes', outcomes.length)}
 						{blockedCount > 0 && ` · ${plural('dashboard.workInFlight.blocked', blockedCount)}`}
@@ -150,7 +153,7 @@ export function WorkInFlight({
 					{t('dashboard.workInFlight.viewTasks')}
 				</Link>
 			</div>
-			{outcomes.length === 0 ? (
+			{!loaded ? null : outcomes.length === 0 ? (
 				<Card className="flex min-h-[88px] items-center justify-center px-4 py-3">
 					<div className="text-center">
 						<h3 className="text-sm font-medium text-text-1">

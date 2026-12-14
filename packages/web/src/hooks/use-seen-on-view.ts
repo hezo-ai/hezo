@@ -16,12 +16,16 @@ const THRESHOLDS = [0, SEEN_RATIO, ...Array.from({ length: 80 }, (_, i) => THRES
 /**
  * The part of a comment a reader has to reach for its ask to count as seen: the
  * mention that opens the question, which can sit well below the comment's
- * header. The last one, where a comment asks more than once. A comment with no
- * such mention on show - a credential request, a system notice, an ask inside
- * collapsed details - counts as a whole.
+ * header. Null while that mention is inside collapsed details, where nobody can
+ * read it. A comment that asks without a mention - a credential request, a
+ * system notice - counts as a whole.
  */
-function askTarget(row: HTMLElement): HTMLElement {
+function askTarget(row: HTMLElement, mentionIndex: number | null): HTMLElement | null {
+	if (mentionIndex === null) return row;
 	const mentions = row.querySelectorAll<HTMLElement>('[data-admin-ask]');
+	const asking = mentions[mentionIndex];
+	if (asking) return asking;
+	if (row.querySelector('[data-details-hidden]')) return null;
 	return mentions[mentions.length - 1] ?? row;
 }
 
@@ -32,7 +36,18 @@ function askTarget(row: HTMLElement): HTMLElement {
  */
 export function useSeenOnView(
 	rowRef: RefObject<HTMLElement | null>,
-	{ enabled, root, onSeen }: { enabled: boolean; root: HTMLElement | null; onSeen: () => void },
+	{
+		enabled,
+		root,
+		mentionIndex,
+		onSeen,
+	}: {
+		enabled: boolean;
+		root: HTMLElement | null;
+		/** Which `@admin` in the comment holds the ask, or null when none does. */
+		mentionIndex: number | null;
+		onSeen: () => void;
+	},
 ): void {
 	const onSeenRef = useRef(onSeen);
 	onSeenRef.current = onSeen;
@@ -77,13 +92,13 @@ export function useSeenOnView(
 		// The mention can be replaced while the comment is on screen: names resolve,
 		// or the reader opens the collapsed details. Follow it.
 		const follow = () => {
-			const next = askTarget(row);
+			const next = askTarget(row, mentionIndex);
 			if (next === target) return;
 			if (target) observer.unobserve(target);
 			target = next;
 			onScreen = false;
 			update();
-			observer.observe(next);
+			if (next) observer.observe(next);
 		};
 		follow();
 		const mutations = new MutationObserver(follow);
@@ -96,5 +111,5 @@ export function useSeenOnView(
 			mutations.disconnect();
 			document.removeEventListener('visibilitychange', update);
 		};
-	}, [rowRef, enabled, root]);
+	}, [rowRef, enabled, root, mentionIndex]);
 }

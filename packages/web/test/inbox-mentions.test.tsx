@@ -18,10 +18,7 @@ async function markMentionRead(mentionId: string): Promise<void> {
 
 async function markMentionArchived(mentionId: string): Promise<void> {
 	const { db } = getTestContext();
-	await db.query(
-		'UPDATE admin_mentions SET read_at = COALESCE(read_at, now()), archived_at = now() WHERE id = $1',
-		[mentionId],
-	);
+	await db.query('UPDATE admin_mentions SET archived_at = now() WHERE id = $1', [mentionId]);
 }
 
 async function seedAgentAdminMention(
@@ -434,6 +431,8 @@ test('archived mentions are hidden by default and shown under the Archived filte
 	await user.click(await findByText('Archived'));
 	await findByText(/old decision/i, undefined, { timeout: 10_000 });
 	await waitFor(async () => expect((await findAllByTestId('ask-group-card')).length).toBe(1));
+	// An ask put away before anyone saw it waits on nobody, so it is not drawn as unread.
+	expect((await findAllByTestId('ask-group-card'))[0].getAttribute('data-unread')).toBe('false');
 });
 
 test('mark all as read clears every unread mention', async () => {

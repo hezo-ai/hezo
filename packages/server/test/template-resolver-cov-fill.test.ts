@@ -290,8 +290,9 @@ describe('mode gating', () => {
 		expect(result).toContain('### How You Write');
 		expect(result).toContain('Write in Simplified Technical English');
 		expect(result).toContain('Answer the question and stop');
-		// A chat turn can post comments and create tasks, so it carries the
-		// summary-first rule too.
+		// A chat turn can post comments and create tasks, so it carries the title
+		// rules and the summary-first rule too.
+		expect(result).toContain('Title a task with its outcome');
 		expect(result).toContain(
 			'When you post a task comment or write a task description, open with a plain summary',
 		);

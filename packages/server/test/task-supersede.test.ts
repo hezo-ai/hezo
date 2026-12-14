@@ -207,7 +207,7 @@ describe('superseding a task', () => {
 		const [note] = await systemNotes(old, 'superseded_by');
 		expect(note.moved).toEqual([]);
 		expect([...(note.released as string[])].sort()).toEqual(
-			[replacement, before, under].map((t) => t.identifier).sort(),
+			[before, under].map((t) => t.identifier).sort(),
 		);
 	});
 
@@ -287,6 +287,47 @@ describe('superseding a task', () => {
 		await setStatus(old, 'in_progress');
 		expect((await readTask(old)).superseded_by_identifier).toBeNull();
 		expect((await readTask(replacement)).supersedes).toEqual([]);
+	});
+
+	it('brings the unseen asks back when the task is re-opened', async () => {
+		const old = await createTask('Choose the venue');
+		const replacement = await createTask('Choose the venue and the date');
+		const { token } = await mintAgentToken(db, masterKeyManager, captainId, teamId, old.id);
+		await callMcpTool(app, token, 'create_comment', {
+			project: slug,
+			task_id: old.id,
+			content: '@admin please pick the hall or the garden.',
+		});
+		const asks = async () =>
+			(await (await request('GET', `${slug}/tasks/${old.id}/asks`)).json()).data.length;
+		expect(await asks()).toBe(1);
+		expect((await supersede(old, replacement.id)).status).toBe(200);
+		expect(await asks()).toBe(0);
+		await setStatus(old, 'in_progress');
+		expect(await asks()).toBe(1);
+	});
+
+	it('moves a task that the replacement only once waited on', async () => {
+		const old = await createTask('Draft the menu');
+		const replacement = await createTask('Draft the full menu');
+		const finished = await createTask('List the dishes');
+		const waiting = await createTask('Print the menu');
+		await waitOn(replacement, finished);
+		await waitOn(finished, waiting);
+		await waitOn(waiting, old);
+		await db.query(`UPDATE tasks SET status = 'done' WHERE id = $1`, [finished.id]);
+		expect((await supersede(old, replacement.id)).status).toBe(200);
+		expect(await blockersOf(waiting)).toEqual([replacement.identifier]);
+	});
+
+	it('refuses an empty request body', async () => {
+		const old = await createTask('Order the flowers');
+		const response = await app.request(`/api/projects/${slug}/tasks/${old.id}/supersede`, {
+			method: 'POST',
+			headers: { ...authHeader(adminToken), 'Content-Type': 'application/json' },
+			body: 'null',
+		});
+		expect(response.status).toBe(400);
 	});
 
 	it('refuses a replacement that cannot carry the work on, and changes nothing', async () => {

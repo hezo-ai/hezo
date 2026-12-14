@@ -864,6 +864,12 @@ export interface AdminMentionItem {
 	/** One line of the comment body, Markdown stripped - render it as plain text. */
 	snippet: string;
 	/**
+	 * Which active `@admin` in the comment a reader has to reach to have seen the
+	 * ask, counted from zero. Null when the comment asks without one, as a
+	 * credential request or a system notice does.
+	 */
+	mention_index: number | null;
+	/**
 	 * A system notice's own fields (its `kind` and figures, without its lists), so
 	 * the row reads in the viewer's language; `snippet` is its English fallback.
 	 * Null on every other kind.

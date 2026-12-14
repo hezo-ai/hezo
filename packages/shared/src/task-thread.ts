@@ -147,6 +147,8 @@ export interface ThreadFoldContext {
 	activeRunId?: string | null;
 	/** The run eligible for a Retry button: latest failure, nothing active. */
 	retryableRunId?: string | null;
+	/** Rows that ask the reader something, whatever kind they are. */
+	askingRowIds?: ReadonlySet<string>;
 }
 
 function contentObject(row: ThreadRow): { run_id?: unknown; kind?: unknown } | null {
@@ -179,12 +181,13 @@ export function isWorkingThreadRow(row: ThreadRow, ctx: ThreadFoldContext): bool
  * **The rule.** A row stays in the conversation if it is something a person
  * said, or something a person can act on. Everything else folds.
  *
- * The two run exceptions are not special cases bolted on - they are the rule
- * applied. A live run is the current state of the task, and the latest failure
+ * The exceptions are not special cases bolted on - they are the rule applied. A
+ * notice that asks the reader something waits on their answer. A live run is the current state of the task, and the latest failure
  * carries a Retry button, so both are actionable.
  */
 export function isFoldableThreadRow(row: ThreadRow, ctx: ThreadFoldContext = {}): boolean {
 	if (!isInlineEventType(row.content_type)) return false;
+	if (ctx.askingRowIds?.has(row.id)) return false;
 	if (row.content_type === CommentContentType.Run) {
 		const runId = threadRowRunId(row);
 		if (runId !== null && (runId === ctx.activeRunId || runId === ctx.retryableRunId)) {

@@ -1,4 +1,9 @@
-import { DEFAULT_TEAM_ID, HEZO_DOCS_URL, SUMMARY_DETAILS_HEADING } from '@hezo/shared';
+import {
+	DEFAULT_TEAM_ID,
+	HEZO_DOCS_URL,
+	SUMMARY_DETAILS_HEADING,
+	TASK_TITLE_LINT_CHARS,
+} from '@hezo/shared';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../src/db/database';
@@ -692,10 +697,28 @@ describe('template resolver', () => {
 		expect(result).toContain('an answer to a question you were asked');
 	});
 
+	it('teaches an agent to write an ask the admin can act on from the inbox', async () => {
+		const result = await resolveSystemPrompt(db, 'Simple prompt', { teamId });
+		expect(result).toContain('When a person must act, say that first.');
+		expect(result).toContain('**Open with the ask.**');
+		expect(result).toContain('Name the real thing, never your own label for it.');
+		expect(result).toContain('name the one you recommend');
+		expect(result).toContain('**Ask for one decision per comment.**');
+		expect(result).toContain('**Ask again only after two days without a reply');
+		expect(result).toContain('`wake.admin_sees`');
+	});
+
 	it('promotes the universal partials into the shared guidelines for every agent', async () => {
 		const result = await resolveSystemPrompt(db, 'Simple prompt', { teamId });
 		// check-before-create
 		expect(result).toContain('Check before you create');
+		// how to title a task, at the length the write-time advice checks
+		expect(result).toContain('Title a task with its outcome');
+		expect(result).toContain(`Keep a title under ${TASK_TITLE_LINT_CHARS} characters`);
+		expect(result).toContain(
+			'Create a task only for a result that a person can open, use or check.',
+		);
+		expect(result).toContain('When a task write returns a `warning`, fix the task');
 		expect(result).toContain('`list_tasks`');
 		// no-auto-timelines
 		expect(result).toContain("Don't invent timelines or deadlines");

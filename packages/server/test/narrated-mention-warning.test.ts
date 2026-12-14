@@ -316,4 +316,44 @@ describe('MCP create_comment / update_comment warn on narrated active mentions',
 		expect(edited.warning).toBeDefined();
 		expect(edited.warning).toContain('backticks');
 	});
+
+	async function inboxRows(commentId: string | undefined): Promise<number> {
+		const rows = await db.query<{ c: number }>(
+			'SELECT COUNT(*)::int AS c FROM admin_mentions WHERE comment_id = $1',
+			[commentId],
+		);
+		return rows.rows[0].c;
+	}
+
+	it('lands an inbox row for an ask worded as something that cannot happen without the admin', async () => {
+		const taskId = await insertTask(architectId, 'Blocked on the admin');
+		const token = await agentTokenFor(productLeadId, taskId);
+		for (const content of [
+			'Cannot ship without @admin approval.',
+			'This cannot go out without asking @admin to approve the $500 budget.',
+		]) {
+			const result = await callTool(token, 'create_comment', {
+				project: projectId,
+				task_id: taskId,
+				content,
+			});
+			expect(result.wake?.woke).toEqual(['admin']);
+			expect(await inboxRows(result.id)).toBeGreaterThan(0);
+		}
+	});
+
+	it('withdraws an unseen ask when an edit turns it into a report, and keeps a seen one', async () => {
+		const taskId = await insertTask(architectId, 'Ask edited into a report');
+		const token = await agentTokenFor(productLeadId, taskId);
+		const ask = { project: projectId, task_id: taskId, content: '@admin please approve.' };
+		const report = { project: projectId, task_id: taskId, content: 'Did not re-ping @admin.' };
+		const unseen = await callTool(token, 'create_comment', ask);
+		await callTool(token, 'update_comment', { ...report, comment_id: unseen.id });
+		expect(await inboxRows(unseen.id)).toBe(0);
+
+		const seen = await callTool(token, 'create_comment', ask);
+		await db.query('UPDATE admin_mentions SET read_at = now() WHERE comment_id = $1', [seen.id]);
+		await callTool(token, 'update_comment', { ...report, comment_id: seen.id });
+		expect(await inboxRows(seen.id)).toBeGreaterThan(0);
+	});
 });

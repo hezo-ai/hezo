@@ -5,7 +5,7 @@ import { broadcastRowChange } from '../lib/broadcast';
 import { reconcileBlockedStatus, wakeIfReady } from '../lib/dependencies';
 import { assertChildrenAllClosed } from '../lib/task-relationships';
 import { logger } from '../logger';
-import { archiveTaskMentions } from './inbox-archive';
+import { archiveTaskMentions, broadcastTaskMentions } from './inbox-archive';
 import type { TerminateRunDeps } from './run-termination';
 import {
 	emitTaskUpdateEvents,
@@ -17,9 +17,16 @@ import { isClosedStatus, runTaskStatusEffects, type TaskActor } from './task-sta
 
 const log = logger.child('supersede');
 
+export type SupersedeErrorCode =
+	| 'NOT_FOUND'
+	| 'INVALID_REQUEST'
+	| 'TASK_CLOSED'
+	| 'REPLACEMENT_CLOSED'
+	| 'OPEN_SUB_TASKS';
+
 export class SupersedeError extends Error {
 	constructor(
-		readonly code: 'NOT_FOUND' | 'INVALID_REQUEST',
+		readonly code: SupersedeErrorCode,
 		message: string,
 	) {
 		super(message);
@@ -55,8 +62,9 @@ async function lockEnds(db: Db, teamId: string, ids: string[]): Promise<Map<stri
 }
 
 /**
- * `taskId` and every task that has to close before it can: what it waits on, its
- * sub-tasks, and all that each of those needs in turn.
+ * `taskId` and every open task that has to close before it can: what it waits on,
+ * its sub-tasks, and all that each of those needs in turn. A closed task holds
+ * nothing up, whatever it once waited on.
  */
 async function neededToFinish(db: Db, taskId: string): Promise<Set<string>> {
 	const r = await db.query<{ id: string }>(
@@ -70,9 +78,10 @@ async function neededToFinish(db: Db, taskId: string): Promise<Set<string>> {
 		       UNION ALL
 		       SELECT id FROM tasks WHERE parent_task_id = n.id
 		     ) next
+		     JOIN tasks t ON t.id = next.id AND t.status <> ALL($2::task_status[])
 		 )
 		 SELECT id FROM needed`,
-		[taskId],
+		[taskId, TERMINAL_TASK_STATUSES],
 	);
 	return new Set(r.rows.map((row) => row.id));
 }
@@ -155,16 +164,16 @@ export async function supersedeTask(
 			throw new SupersedeError('NOT_FOUND', 'The replacement is not a task in this project');
 		}
 		if (isClosedStatus(task.status)) {
-			throw new SupersedeError('INVALID_REQUEST', `${task.identifier} is already ${task.status}`);
+			throw new SupersedeError('TASK_CLOSED', `${task.identifier} is already ${task.status}`);
 		}
 		if (isClosedStatus(replacement.status)) {
 			throw new SupersedeError(
-				'INVALID_REQUEST',
+				'REPLACEMENT_CLOSED',
 				`${replacement.identifier} is ${replacement.status}. Pick an open task to continue the work.`,
 			);
 		}
 		const children = await assertChildrenAllClosed(db, teamId, taskId, 'supersede this task');
-		if (!children.ok) throw new SupersedeError('INVALID_REQUEST', children.message);
+		if (!children.ok) throw new SupersedeError('OPEN_SUB_TASKS', children.message);
 
 		const waits = await moveWaitingTasks(db, taskId, replacementId);
 		const updated = await db.query<TaskUpdateMutationRow>(
@@ -181,7 +190,9 @@ export async function supersedeTask(
 	});
 
 	const moved = waits.moved.map((t) => t.identifier);
-	const released = waits.released.map((t) => t.identifier);
+	// The replacement itself may have been waiting. It is the work now, so there is
+	// nothing to say about it.
+	const released = waits.released.filter((t) => t.id !== replacementId).map((t) => t.identifier);
 	const author = { actorMemberId: actor.memberId, actorApiKeyId: actor.apiKeyId };
 	const broadcast = { wsManager, teamId };
 	try {
@@ -257,12 +268,6 @@ export async function supersedeTask(
 
 	const room = wsRoom.team(teamId);
 	broadcastRowChange(wsManager, room, 'tasks', 'UPDATE', after);
-	if (archived > 0) {
-		broadcastRowChange(wsManager, room, 'admin_mentions', 'UPDATE', {
-			team_id: teamId,
-			task_id: taskId,
-			project_id: task.project_id,
-		});
-	}
+	if (archived > 0) broadcastTaskMentions(wsManager, teamId, task.project_id, taskId);
 	return after;
 }

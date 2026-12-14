@@ -165,6 +165,33 @@ test('the project inbox sort pills reorder the list and track the URL', async ()
 	expect(currentSort(r.router)).toBeUndefined();
 });
 
+test('"Oldest" ranks a task by its longest wait, not by its newest ask', async () => {
+	const ref = { slug: '' };
+	const { container, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Long Wait' });
+			ref.slug = project.slug;
+			const single = await seedTask(ws, project, { title: 'One ask' });
+			await seedAdminMention(ws, single, '@admin which one?', MID);
+			const double = await seedTask(ws, project, { title: 'Two asks' });
+			await seedAdminMention(ws, double, '@admin the long wait?', OLD);
+			await seedAdminMention(ws, double, '@admin and the new one?', NEW);
+		},
+	});
+	const counts = () =>
+		Array.from(container.querySelectorAll('[data-testid="ask-group-count"]')).map(
+			(el) => el.textContent,
+		);
+	await router.navigate({
+		to: '/projects/$projectId/inbox',
+		params: { projectId: ref.slug },
+		search: { sort: InboxSortOrder.Oldest },
+	});
+	await waitFor(() => expect(counts()).toEqual(['2 asks', '1 ask']), { timeout: 15_000 });
+});
+
 test('an invalid sort search param falls back to newest first', async () => {
 	const r = await setup();
 	await r.router.navigate({

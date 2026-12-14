@@ -17,6 +17,7 @@ import { assertChildrenAllClosed } from '../lib/task-relationships';
 import { logger } from '../logger';
 import { postTaskStatusBreadcrumb } from './chat-breadcrumbs';
 import { COHERENCE_LABEL_JSON, coachReviewsTaskSql } from './description-tasks';
+import { broadcastTaskMentions, restoreTaskMentions } from './inbox-archive';
 import { OAUTH_VERIFICATION_LABEL } from './oauth-verification-tasks';
 import { removeTaskWorktrees } from './repo-sync';
 import { recordStatusChange } from './task-events';
@@ -223,6 +224,22 @@ export async function triggerStatusAutomations(
 			);
 		} catch (e) {
 			log.error('Failed to recompute downstream readiness:', e);
+		}
+	}
+
+	// An agent cannot close a task over an ask nobody answered, so an ask put away
+	// with a replaced task has to be where a person can see it once work resumes.
+	if (oldTerminal && !newTerminal) {
+		try {
+			if ((await restoreTaskMentions(db, taskId)) > 0) {
+				const task = await db.query<{ project_id: string }>(
+					'SELECT project_id FROM tasks WHERE id = $1',
+					[taskId],
+				);
+				broadcastTaskMentions(wsManager, teamId, task.rows[0].project_id, taskId);
+			}
+		} catch (e) {
+			log.error('Failed to restore the asks of a re-opened task:', e);
 		}
 	}
 

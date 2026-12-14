@@ -123,14 +123,18 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 		}));
 		const askRows = askGroups.map<InboxRow>((group) => ({
 			kind: 'asks',
-			created_at: group.latest.created_at,
+			// Each order ranks a card by the end of the wait it asks about.
+			created_at:
+				sort === InboxSortOrder.Oldest
+					? (group.oldest_unread_at ?? group.latest.created_at)
+					: group.latest.created_at,
 			key: `asks:${group.task_id}`,
-			read: group.unread_count === 0,
+			read: archivedView || group.unread_count === 0,
 			search: askGroupSearch(group, i18n),
 			group,
 		}));
 		return [...approvalRows, ...askRows].sort((a, b) => compareInboxRowsForSort(a, b, sort));
-	}, [approvals, askGroups, sort, i18n]);
+	}, [approvals, askGroups, sort, i18n, archivedView]);
 
 	const filtered = useMemo(() => {
 		return rows.filter((row) => {
@@ -282,7 +286,12 @@ export function InboxView({ projectSlugs, scope, sort, onSortChange }: InboxView
 						row.kind === 'approval' ? (
 							<ApprovalCard key={row.key} approval={row.approval} showTeam={scope === 'global'} />
 						) : (
-							<AskGroupCard key={row.key} group={row.group} showTeam={scope === 'global'} />
+							<AskGroupCard
+								archived={archivedView}
+								key={row.key}
+								group={row.group}
+								showTeam={scope === 'global'}
+							/>
 						),
 					)}
 				</div>

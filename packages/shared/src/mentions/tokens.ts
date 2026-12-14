@@ -163,9 +163,10 @@ export function extractActiveAgentMentionSlugs(value: string): string[] {
  * human rather than an agent, fanning out to an `admin_mentions` inbox row per
  * project owner. It is the complement of {@link extractActiveAgentMentionSlugs},
  * which drops admin because admin is not an agent and resolves to no roster row;
- * the composer's "Wake:" preview needs both halves to match the server, which
- * reports `woke: ['admin']` for exactly this input. The passive `@@admin`
- * notifies no one and is excluded, as are code blocks and inline code.
+ * the composer's "Wake:" preview needs both halves. The preview shows who a
+ * draft names; the server also reads the sentence, and leaves out an `@admin`
+ * that only reports on contacting them. The passive `@@admin` notifies no one
+ * and is excluded, as are code blocks and inline code.
  */
 export function hasActiveAdminMention(value: string): boolean {
 	const stripped = stripCode(value);

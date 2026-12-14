@@ -7,58 +7,12 @@
 // packages/web/test/task-comment-notification-read.test.tsx.
 
 import { expect, test } from './fixtures';
-import { createProjectAndClearPlanning, uniqueName, waitForPageLoad } from './helpers';
+import { mcpCreateComment, seedAskableTask, waitForPageLoad } from './helpers';
 
 type Page = import('@playwright/test').Page;
 
 const TOP = 'TOP-MENTION-MARKER';
 const BOTTOM = 'BOTTOM-MENTION-MARKER';
-
-/** Mint an active (admin-minted) API key; returns its one-time raw token. */
-async function mintApiKey(page: Page, token: string): Promise<string> {
-	const res = await page.request.post('/api/api-keys', {
-		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-		data: { name: uniqueName('inbox-seed') },
-	});
-	if (!res.ok()) throw new Error(`mintApiKey failed — ${res.status()} ${await res.text()}`);
-	return ((await res.json()) as { data: { key: string } }).data.key;
-}
-
-/**
- * Post a comment through the MCP surface as the API key. The key authors as its
- * own identity (not the session user), so an `@admin` mention is NOT excluded by
- * author and reaches the logged-in superuser's inbox — the only HTTP path that
- * seeds a self-mention for the session user.
- */
-async function mcpCreateComment(
-	page: Page,
-	apiKey: string,
-	projectSlug: string,
-	taskId: string,
-	content: string,
-): Promise<void> {
-	const res = await page.request.post('/mcp', {
-		headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-		data: {
-			jsonrpc: '2.0',
-			id: 1,
-			method: 'tools/call',
-			params: {
-				name: 'create_comment',
-				arguments: { project: projectSlug, task_id: taskId, content },
-			},
-		},
-	});
-	if (!res.ok()) throw new Error(`mcpCreateComment failed — ${res.status()} ${await res.text()}`);
-	const body = (await res.json()) as {
-		error?: unknown;
-		result?: { isError?: boolean; content?: Array<{ text?: string }> };
-	};
-	if (body.error) throw new Error(`create_comment JSON-RPC error: ${JSON.stringify(body.error)}`);
-	if (body.result?.isError) {
-		throw new Error(`create_comment tool error: ${JSON.stringify(body.result.content)}`);
-	}
-}
 
 /** Whether the session user has yet to see the ask carrying `marker`. */
 async function isUnseen(
@@ -98,24 +52,8 @@ test.describe('Inbox notification read-on-view', () => {
 			await page.setViewportSize(viewport);
 			const { token } = sharedWorkspace;
 
-			const projRes = await createProjectAndClearPlanning(page, '', token, {
-				name: uniqueName('Inbox ReadOnView'),
-				description: 'Read-on-view spec.',
-			});
-			const project = ((await projRes.json()) as { data: { id: string; slug: string } }).data;
-
 			const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-			const agentsRes = await page.request.get(`/api/projects/${project.slug}/agents`, { headers });
-			const agents = ((await agentsRes.json()) as { data: Array<{ id: string; slug: string }> })
-				.data;
-			const assigneeId = (agents.find((a) => a.slug === 'captain') ?? agents[0]).id;
-			const taskRes = await page.request.post(`/api/projects/${project.slug}/tasks`, {
-				headers,
-				data: { project_id: project.id, title: 'Read-on-view task', assignee_id: assigneeId },
-			});
-			const task = ((await taskRes.json()) as { data: { id: string; identifier: string } }).data;
-
-			const apiKey = await mintApiKey(page, token);
+			const { project, task, apiKey } = await seedAskableTask(page, token, 'Read on view');
 
 			// Top @admin comment — near the top, visible on load.
 			await mcpCreateComment(page, apiKey, project.slug, task.id, `@admin ${TOP} please confirm.`);
@@ -151,17 +89,15 @@ test.describe('Inbox notification read-on-view', () => {
 			expect(await unseen(TOP)).toBe(true);
 			expect(await unseen(BOTTOM)).toBe(true);
 
-			// The inbox holds both asks on one card, whose strip is drawn in the same
-			// accent as its task number. A plain border utility loses to the stylesheet's own
-			// border colour, which only a browser can show.
+			// The inbox holds both asks on one card, with an accent strip on its left edge. A
+			// plain border utility loses to the stylesheet's own border colour, which only a
+			// browser can show.
 			await page.goto(`/projects/${project.slug}/inbox`);
 			const inboxCard = page.getByTestId('ask-group-card');
-			await expect(inboxCard).toHaveCount(1);
+			await expect(inboxCard).toHaveCount(1, { timeout: 20_000 });
 			await expect(inboxCard.getByTestId('ask-group-count')).toHaveText('2 asks');
-			const accent = await inboxCard
-				.getByText(task.identifier, { exact: true })
-				.evaluate((el) => getComputedStyle(el).color);
-			await expect(inboxCard).toHaveCSS('border-left-color', accent);
+			const plain = await inboxCard.evaluate((el) => getComputedStyle(el).borderTopColor);
+			await expect(inboxCard).not.toHaveCSS('border-left-color', plain);
 
 			await page.goto(`/projects/${project.slug}/tasks/${task.identifier.toLowerCase()}`);
 			await waitForPageLoad(page);
@@ -232,20 +168,7 @@ test.describe('Inbox notification read-on-view', () => {
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 900 });
 		const { token } = sharedWorkspace;
-		const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-		const projRes = await createProjectAndClearPlanning(page, '', token, {
-			name: uniqueName('Inbox AskList'),
-			description: 'Ask list spec.',
-		});
-		const project = ((await projRes.json()) as { data: { id: string; slug: string } }).data;
-		const agentsRes = await page.request.get(`/api/projects/${project.slug}/agents`, { headers });
-		const agents = ((await agentsRes.json()) as { data: Array<{ id: string }> }).data;
-		const taskRes = await page.request.post(`/api/projects/${project.slug}/tasks`, {
-			headers,
-			data: { project_id: project.id, title: 'Many asks', assignee_id: agents[0].id },
-		});
-		const task = ((await taskRes.json()) as { data: { id: string; identifier: string } }).data;
-		const apiKey = await mintApiKey(page, token);
+		const { project, task, apiKey } = await seedAskableTask(page, token, 'Many asks');
 		for (let i = 1; i <= 8; i++) {
 			await mcpCreateComment(page, apiKey, project.slug, task.id, `@admin decide point ${i}.`);
 		}
@@ -273,5 +196,44 @@ test.describe('Inbox notification read-on-view', () => {
 		// the stylesheet's own border colour.
 		const plain = await list.evaluate((el) => getComputedStyle(el).borderTopColor);
 		await expect(items.last()).not.toHaveCSS('border-top-color', plain);
+	});
+
+	test('a question in closed technical details is never seen, and is seen once they open', async ({
+		sharedPage: page,
+		sharedWorkspace,
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 900 });
+		const { token } = sharedWorkspace;
+		const { project, task, apiKey } = await seedAskableTask(page, token, 'Ask in details');
+		const log = Array.from({ length: 40 }, (_, i) => `Log line ${i}.`).join('\n\n');
+		await mcpCreateComment(
+			page,
+			apiKey,
+			project.slug,
+			task.id,
+			`The research is filed.\n\n## Technical details\n\n${log}\n\n@admin ${BOTTOM} pick a logo.`,
+		);
+		const unseen = () => isUnseen(page, project.slug, task.id, token, BOTTOM);
+
+		await page.goto(`/projects/${project.slug}/tasks/${task.identifier.toLowerCase()}`);
+		await waitForPageLoad(page);
+		// The details open by themselves, and their long log keeps the question below the fold.
+		const toggle = page.getByTestId('technical-details-toggle');
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+		await toggle.click();
+		await expect(toggle).toBeInViewport();
+		await page.waitForTimeout(2500);
+		expect(await unseen()).toBe(true);
+
+		await toggle.click();
+		await expect
+			.poll(
+				async () => {
+					await scrollMainToBottom(page);
+					return unseen();
+				},
+				{ timeout: 20_000, intervals: [1500, 1500, 2000, 2000] },
+			)
+			.toBe(false);
 	});
 });

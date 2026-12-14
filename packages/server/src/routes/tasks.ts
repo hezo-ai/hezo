@@ -949,8 +949,8 @@ tasksRoutes.post('/projects/:projectId/tasks/:taskId/supersede', async (c) => {
 	const taskId = await resolveTaskId(db, teamId, c.req.param('taskId'));
 	if (!taskId) return err(c, 'NOT_FOUND', 'Task not found', 404);
 
-	const body = await c.req.json<{ superseded_by?: unknown }>();
-	if (typeof body.superseded_by !== 'string' || !body.superseded_by) {
+	const body = await c.req.json<{ superseded_by?: unknown } | null>();
+	if (typeof body?.superseded_by !== 'string' || !body.superseded_by) {
 		return err(c, 'INVALID_REQUEST', 'superseded_by is required', 400);
 	}
 	const replacementId = await resolveTaskId(db, teamId, body.superseded_by);

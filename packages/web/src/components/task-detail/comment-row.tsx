@@ -23,6 +23,7 @@ import {
 	isInlineEventType,
 	jumpToComment,
 } from '../comment-renderers';
+import { UnseenAskContext } from '../summary-details-prose';
 import { ActorBadge } from '../ui/actor-badge';
 import { Avatar } from '../ui/avatar';
 import { Button } from '../ui/button';
@@ -109,7 +110,9 @@ export function CommentRow({ ask, markAskSeen, scrollParent, ...content }: Comme
 			scrollParent={scrollParent}
 			markSeen={markAskSeen}
 		>
-			<CommentContent {...content} asking={!ask.seen} />
+			<UnseenAskContext.Provider value={!ask.seen}>
+				<CommentContent {...content} asking={!ask.seen} />
+			</UnseenAskContext.Provider>
 		</AskRow>
 	);
 }
@@ -178,7 +181,8 @@ function CommentContent({
 				>
 					<Icon className="w-3.5 h-3.5" />
 				</div>
-				<div className="flex-1 min-w-0">
+				{/* A notice is only as wide as its text while it asks, so the mark follows the time. */}
+				<div className={asking ? 'min-w-0' : 'flex-1 min-w-0'}>
 					<CommentRenderer
 						comment={commentData}
 						projectId={projectId}
@@ -189,7 +193,11 @@ function CommentContent({
 						working={working}
 					/>
 				</div>
-				{asking && <AskMarker />}
+				{asking && (
+					<span className="flex h-[26px] shrink-0 items-center">
+						<AskMarker />
+					</span>
+				)}
 			</div>
 		);
 	}

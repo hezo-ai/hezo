@@ -99,7 +99,7 @@ export function ProgressUpdateRuns({ projectId }: { projectId: string }) {
 
 	return (
 		<section data-testid="progress-updates" className="mt-8">
-			<div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+			<div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
 				<div className="flex items-center gap-1.5">
 					<h2 className="text-[11px] font-medium uppercase tracking-wider text-text-3">
 						{t('progress.runs.heading')}

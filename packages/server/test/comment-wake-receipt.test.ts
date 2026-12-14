@@ -22,6 +22,7 @@ interface WakeReceipt {
 	woke: string[];
 	named_not_woken: string[];
 	strands_handoff: boolean;
+	admin_sees?: string;
 }
 
 describe('comment wake receipt', () => {
@@ -103,6 +104,49 @@ describe('comment wake receipt', () => {
 
 	afterAll(async () => {
 		await safeClose(db);
+	});
+
+	it.each([
+		['The evidence favours a trial.\n\n@admin - please confirm.', 'Confirm.', true],
+		['@admin - decision needed. Which demo goes first?', 'Decision needed.', true],
+		[
+			'@admin - choose which demo we rebuild first: Embryo Explorer (recommended) or the cube.',
+			'Choose which demo we rebuild first: Embryo Explorer (recommended) or the cube.',
+			false,
+		],
+	])('tells the author the line the admin will see: %j', async (content, line, warned) => {
+		const taskId = await insertTask(captainId, 'An ask');
+		const { token: agentToken } = await mintAgentToken(
+			db,
+			masterKeyManager,
+			captainId,
+			teamId,
+			taskId,
+		);
+		const result = await createComment(agentToken, {
+			project: projectSlug,
+			task_id: taskId,
+			content,
+		});
+		expect(result.wake.admin_sees).toBe(line);
+		expect(result.warning?.includes(`shows only "${line}"`) ?? false).toBe(warned);
+	});
+
+	it('reports no inbox line for a comment that asks the admin nothing', async () => {
+		const taskId = await insertTask(captainId, 'No ask');
+		const { token: agentToken } = await mintAgentToken(
+			db,
+			masterKeyManager,
+			captainId,
+			teamId,
+			taskId,
+		);
+		const result = await createComment(agentToken, {
+			project: projectSlug,
+			task_id: taskId,
+			content: 'Did not re-ping @admin.',
+		});
+		expect(result.wake).not.toHaveProperty('admin_sees');
 	});
 
 	it('reports an active mention as woken', async () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractMentionSlugs, extractNotifiedSlugs, findAdminAsk } from '../src/lib/mentions';
+import {
+	extractMentionSlugs,
+	extractNotifiedSlugs,
+	findAdminAsk,
+	lastAdminAskIndex,
+} from '../src/lib/mentions';
 
 describe('extractMentionSlugs', () => {
 	it('extracts a single @slug', () => {
@@ -67,6 +72,18 @@ describe('extractNotifiedSlugs', () => {
 		'We should not merge before @admin confirms.',
 		'I have not asked @admin yet - can you confirm the date?',
 		'As noted, @admin',
+		'This cannot go out without asking @admin to approve the $500 budget.',
+		'Do not deploy before asking @admin.',
+		"Without asking @admin I can't proceed.",
+		'Repeating my @admin ping from yesterday: please approve the budget.',
+		'Raising the @admin mention again because the key expired.',
+		'The last @admin mention had the wrong link, here is the one to approve.',
+		'I need a ping from @admin with the 2FA code.',
+		"I haven't asked @admin yet: renew or cancel the domain.",
+		'I have not asked @admin yet. The decision is whether to renew.',
+		"I won't ping @admin again after this: reset the DNS password today.",
+		'I did not want to keep pinging @admin, but the launch is tomorrow.',
+		'I already asked @admin twice: the domain expires tomorrow.',
 	])('notifies the admin: %s', (text) => {
 		expect(extractNotifiedSlugs(text)).toEqual(['admin']);
 	});
@@ -81,6 +98,14 @@ describe('extractNotifiedSlugs', () => {
 		'A mention of @admin sits in the first comment.',
 		'Wrote `@admin` in the docs.',
 		'Passed to @@admin.',
+		'Did not re-ping **@admin**.',
+		'Did not re-ping @admin, the earlier ask is still pending approval.',
+		'Did not re-ping @admin - already asked on 12 Dec.',
+		'Did not ask @admin for approval.',
+		'Already asked @admin on 12 Dec; no reply yet.',
+		'No re-ping to @admin.',
+		'Did not ping the captain or @admin.',
+		'I left the task blocked instead of pinging @admin.',
 	])('notifies nobody: %s', (text) => {
 		expect(extractNotifiedSlugs(text)).toEqual([]);
 	});
@@ -96,6 +121,19 @@ describe('extractNotifiedSlugs', () => {
 	});
 });
 
+describe('lastAdminAskIndex', () => {
+	it.each([
+		['@admin pick a colour.', 0],
+		['Did not ping @admin before. @admin pick a colour.', 1],
+		['@admin approve the budget.\n\nDone.\n\ncc @admin', 0],
+		['@admin pick a colour.\n\n@admin pick a size.', 1],
+		['cc @admin', 0],
+		['Did not ping @admin.', null],
+	])('%j asks at %j', (text, index) => {
+		expect(lastAdminAskIndex(text)).toBe(index);
+	});
+});
+
 describe('findAdminAsk', () => {
 	it('gives the offsets of the sentence that asks, past code and reports', () => {
 		const text =
@@ -105,5 +143,19 @@ describe('findAdminAsk', () => {
 			'@admin please pick `A` or `B`.',
 		);
 		expect(text.slice(ask?.mention.start, ask?.mention.end)).toBe('@admin');
+	});
+
+	it('reads past an abbreviation to the end of the sentence', () => {
+		const text = '@admin choose a colour, e.g. red or blue. Thanks.';
+		const ask = findAdminAsk(text);
+		expect(text.slice(ask?.sentence.start, ask?.sentence.end)).toBe(
+			'@admin choose a colour, e.g. red or blue.',
+		);
+	});
+
+	it('stays quick on a long text that only reports', () => {
+		const started = performance.now();
+		expect(findAdminAsk('did not ping @admin and '.repeat(2000))).toBeNull();
+		expect(performance.now() - started).toBeLessThan(5000);
 	});
 });

@@ -10,7 +10,7 @@ import type { MasterKeyManager } from '../crypto/master-key';
 import type { Db } from '../db/database';
 import { agentDisplayNameSql } from '../lib/agent-identity';
 import { signAuthorIconUrl } from '../lib/entity-icon-urls';
-import { findAdminAsk } from '../lib/mentions';
+import { findAdminAsk, lastAdminAskIndex } from '../lib/mentions';
 import { buildCursorPage, type CursorPagination, encodeCursor } from '../lib/pagination';
 
 const SNIPPET_MAX_LEN = 180;
@@ -53,23 +53,24 @@ const ASK_LEAD_RE = /^(?:\*\*|__)?[\s,:;.!–—-]*(?:please\s+)?/i;
  * The line that says what a comment wants from the admin, rather than how the
  * comment opens: the sentence holding the ask, without the `@admin` that leads
  * it. A sentence that only introduces what follows ("@admin please confirm:")
- * runs on into the rest of the summary. A comment with no such sentence - a
- * credential request, a system notice, an ask down in the collapsed details -
- * falls back to its opening line.
+ * runs on into what comes after it. The summary is searched before the collapsed
+ * details. A comment with no such sentence - a credential request, a system
+ * notice - falls back to its opening line.
  */
 export function buildAskLine(content: unknown): string {
 	const text = (content as { text?: unknown } | null)?.text;
 	if (typeof text !== 'string') return buildSnippet(content);
-	const summary = splitSummaryDetails(text).summary;
-	const ask = findAdminAsk(summary);
+	const { summary, details } = splitSummaryDetails(text);
+	const part = findAdminAsk(summary) ? summary : (details ?? '');
+	const ask = findAdminAsk(part);
 	if (!ask) return buildSnippet(content);
 
-	const opens = !/\w/.test(summary.slice(ask.sentence.start, ask.mention.start));
+	const opens = !/\w/.test(part.slice(ask.sentence.start, ask.mention.start));
 	const start = opens ? ask.mention.end : ask.sentence.start;
 	const trim = (from: string) => (opens ? from.replace(ASK_LEAD_RE, '') : from);
-	const sentence = trim(summary.slice(start, ask.sentence.end)).trim();
+	const sentence = trim(part.slice(start, ask.sentence.end)).trim();
 	const standsAlone = /\w/.test(sentence) && !/:\W*$/.test(sentence);
-	const line = standsAlone ? sentence : trim(summary.slice(start));
+	const line = standsAlone ? sentence : trim(part.slice(start));
 
 	const snippet = markdownToPreviewText(line.slice(0, SNIPPET_SCAN_LIMIT));
 	if (!snippet) return buildSnippet(content);
@@ -77,6 +78,26 @@ export function buildAskLine(content: unknown): string {
 	return cased.length <= SNIPPET_MAX_LEN
 		? cased
 		: `${cased.slice(0, SNIPPET_MAX_LEN - 1).trimEnd()}…`;
+}
+
+/** An ask line shorter than this cannot name both an action and what it acts on. */
+const ASK_LINE_MIN_WORDS = 4;
+
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+
+/** Whether an ask line is too short to tell the admin what to do and to what. */
+export function isUnclearAskLine(line: string): boolean {
+	let words = 0;
+	for (const { isWordLike } of wordSegmenter.segment(line)) {
+		if (isWordLike && ++words >= ASK_LINE_MIN_WORDS) return false;
+	}
+	return true;
+}
+
+/** See `AdminMentionItem.mention_index`. */
+function mentionIndex(content: unknown): number | null {
+	const text = (content as { text?: unknown } | null)?.text;
+	return typeof text === 'string' ? lastAdminAskIndex(text) : null;
 }
 
 /**
@@ -195,6 +216,7 @@ async function toAskItem(r: AskRow, masterKeyManager: MasterKeyManager): Promise
 		content_type: r.content_type,
 		credential_name: credentialName(r.content_type, r.content),
 		snippet: buildAskLine(r.content),
+		mention_index: mentionIndex(r.content),
 		notice: noticeFields(r.content_type, r.content),
 		author_member_id: r.author_member_id,
 		author_display_name: mentionAuthorName(r),
@@ -212,6 +234,13 @@ async function toAskItem(r: AskRow, masterKeyManager: MasterKeyManager): Promise
 	};
 }
 
+/**
+ * When the ask a group shows was made: its newest unread one, or its newest of
+ * all once everything is read. Expects the grouped mentions aliased `x`.
+ */
+const NEWEST_SHOWN_SQL =
+	'COALESCE(max(x.created_at) FILTER (WHERE x.read_at IS NULL), max(x.created_at))';
+
 /** Whose asks to read, and how far. */
 interface AskScope {
 	db: Db;
@@ -222,8 +251,8 @@ interface AskScope {
 }
 
 /**
- * A page of groups, one per task the admin was asked something on, the task
- * asked about last first.
+ * A page of groups, one per task the admin was asked something on, newest first by
+ * the ask each one shows.
  *
  * Grouping and counting happen in SQL, so a group's counts are true however many
  * asks the task holds. The ask a group shows is its newest unread one, or its
@@ -263,7 +292,7 @@ export async function listAskGroups(
 		             FILTER (WHERE x.read_at IS NULL))[1] AS oldest_unread_comment_id,
 		          bool_or(xc.content_type = '${CommentContentType.CredentialRequest}')
 		            FILTER (WHERE x.read_at IS NULL) AS unread_credential,
-		          max(x.created_at) AS newest_at
+		          ${NEWEST_SHOWN_SQL} AS newest_at
 		     FROM admin_mentions x
 		     JOIN task_comments xc ON xc.id = x.comment_id
 		     JOIN tasks xt ON xt.id = x.task_id
@@ -271,9 +300,9 @@ export async function listAskGroups(
 		      AND x.archived_at IS ${archived ? 'NOT NULL' : 'NULL'}
 		      AND ($3::uuid IS NULL OR xt.project_id = $3::uuid)
 		    GROUP BY x.task_id
-		   HAVING ($5::timestamptz IS NULL OR (max(x.created_at), x.task_id) < ($5::timestamptz, $6::uuid))
+		   HAVING ($5::timestamptz IS NULL OR (${NEWEST_SHOWN_SQL}, x.task_id) < ($5::timestamptz, $6::uuid))
 		      ${unreadOnly ? 'AND count(*) FILTER (WHERE x.read_at IS NULL) > 0' : ''}
-		    ORDER BY max(x.created_at) DESC, x.task_id DESC
+		    ORDER BY ${NEWEST_SHOWN_SQL} DESC, x.task_id DESC
 		    LIMIT $4
 		 )
 		 SELECT ${ASK_COLUMNS},
