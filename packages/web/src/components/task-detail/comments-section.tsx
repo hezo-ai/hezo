@@ -288,12 +288,19 @@ export function CommentsSection({
 	// to, written from two sources (router navigations + raw window hash changes)
 	// so it stays correct under both browser and memory history. It drives the
 	// executor effect; `lastScrolledHashRef` records what we last scrolled to so a
-	// WebSocket comments refetch can't yank the viewport back.
+	// WebSocket comments refetch can't yank the viewport back. `jumpRef` holds the
+	// jump under way, so a refetch that lands in the middle of it resumes it.
 	const routerHash = useLocation({ select: (l) => l.hash });
 	const [hashTarget, setHashTarget] = useState<string>(() =>
 		typeof window !== 'undefined' ? window.location.hash : '',
 	);
 	const lastScrolledHashRef = useRef<string | null>(null);
+	const jumpRef = useRef<{
+		hash: string;
+		attempt: number;
+		landedStreak: number;
+		nextAt: number;
+	} | null>(null);
 
 	useLayoutEffect(() => {
 		if (!scrollParent) return;
@@ -396,6 +403,8 @@ export function CommentsSection({
 			settled = true;
 			for (const t of timers) clearTimeout(t);
 			inputAbort.abort();
+			lastScrolledHashRef.current = consumedHash;
+			jumpRef.current = null;
 			if (window.location.hash === consumedHash) {
 				window.history.replaceState(null, '', window.location.pathname + window.location.search);
 			}
@@ -429,8 +438,19 @@ export function CommentsSection({
 		// intersects the parent's viewport. On a fresh task page the comments list
 		// starts far below the fold, so its IntersectionObserver never fires, no
 		// row exists in the DOM, and `scrollToIndex` has nothing to land on. Scroll
-		// the list container into view first to wake it and start mounting rows.
-		if (listContainerRef.current) {
+		// the list container into view first to wake it and start mounting rows. A
+		// jump being resumed has already done this.
+		const scrollDelays = [16, 150, 400, 800, 1500];
+		if (jumpRef.current?.hash !== consumedHash) {
+			jumpRef.current = {
+				hash: consumedHash,
+				attempt: 0,
+				landedStreak: 0,
+				nextAt: performance.now() + scrollDelays[0],
+			};
+		}
+		const jump = jumpRef.current;
+		if (jump.attempt === 0 && listContainerRef.current) {
 			const listTop = listContainerRef.current.getBoundingClientRect().top;
 			const parentTop = scrollParent.getBoundingClientRect().top;
 			const offset = scrollParent.scrollTop + listTop - parentTop;
@@ -445,32 +465,36 @@ export function CommentsSection({
 		// terminates once the row has held its spot for two consecutive ticks, or
 		// when the budget runs out — so it doesn't keep yanking the viewport.
 		//
-		// Mark the hash consumed inside the FIRST tick, not now: React StrictMode
-		// runs setup -> cleanup -> setup synchronously and the cleanup aborts this
-		// run before the first tick fires. Setting the ref now would make the
-		// second setup's `=== hashTarget` guard skip the re-arm and nothing would
-		// scroll; deferring it lets the surviving setup re-arm and land the scroll.
-		const scrollDelays = [16, 150, 400, 800, 1500];
-		let landedStreak = 0;
-		const step = (attempt: number) => {
+		// Comments change under a jump: bodies load, rows stream in, and StrictMode
+		// runs setup -> cleanup -> setup. Each re-run of this effect cancels the
+		// pending tick, so the loop's progress lives in `jump` and the next setup
+		// picks it up where it stopped, at the time the tick was due. Only settling
+		// marks the hash consumed.
+		const schedule = () => {
+			timers.push(setTimeout(step, Math.max(0, jump.nextAt - performance.now())));
+		};
+		const step = () => {
 			if (settled) return;
-			if (attempt === 0) lastScrolledHashRef.current = consumedHash;
-			virtuosoRef.current?.scrollToIndex({ index: idx, align: 'start' });
+			// Virtuoso finishes this scroll on later frames, after the fine-tuning below,
+			// so it is given the same headroom: both must aim at one position.
+			virtuosoRef.current?.scrollToIndex({ index: idx, align: 'start', offset: -headroom });
 			const el = targetEl();
 			el?.scrollIntoView({ block: 'start', behavior: 'auto' });
 
 			const top = el
 				? el.getBoundingClientRect().top - scrollParent.getBoundingClientRect().top
 				: null;
-			landedStreak = top !== null && Math.abs(top - headroom) <= 8 ? landedStreak + 1 : 0;
+			jump.landedStreak = top !== null && Math.abs(top - headroom) <= 8 ? jump.landedStreak + 1 : 0;
+			jump.attempt += 1;
 
-			if (landedStreak >= 2 || attempt >= scrollDelays.length - 1) {
+			if (jump.landedStreak >= 2 || jump.attempt >= scrollDelays.length) {
 				finish();
 				return;
 			}
-			timers.push(setTimeout(() => step(attempt + 1), scrollDelays[attempt + 1]));
+			jump.nextAt = performance.now() + scrollDelays[jump.attempt];
+			schedule();
 		};
-		timers.push(setTimeout(() => step(0), scrollDelays[0]));
+		schedule();
 
 		if (highlightId) setHighlightedCommentId(highlightId);
 
