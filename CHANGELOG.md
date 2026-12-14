@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.87.1 - 2026-12-14
+
+### Bug Fixes
+
+- **server:** let the CEO reach every project from any task ([#1255](https://github.com/hezo-ai/hezo/pull/1255))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.87.0...0.87.1
+
 ## 0.87.0 - 2026-12-14
 
 ### Features
