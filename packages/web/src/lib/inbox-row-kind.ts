@@ -41,6 +41,9 @@ const APPROVAL_SENTENCE: Partial<Record<string, MessageKey>> = {
 	[ApprovalType.SkillProposal]: 'needsYou.approval.skill',
 	[ApprovalType.Strategy]: 'needsYou.approval.strategy',
 	[ApprovalType.ProjectCreation]: 'needsYou.approval.project',
+	[ApprovalType.GoalSuggestion]: 'needsYou.approval.goal',
+	[ApprovalType.TaskSuggestion]: 'needsYou.approval.task',
+	[ApprovalType.RoleUpdate]: 'needsYou.approval.roleUpdate',
 };
 
 /** A short phrase for an approval that waits on the admin. */

@@ -411,6 +411,30 @@ describe('runAgent handoff-delivery guardrail', () => {
 		expect(JSON.stringify(comments.rows[0].content)).toContain('awaiting your call');
 	});
 
+	it('delivers an ask worded as something that cannot happen without the admin', async () => {
+		const ask = 'The order cannot go out without asking @admin to approve the $500 budget.';
+		const deps = makeDeps(createMockDocker({ producesOutput: true, execStart: streamResult(ask) }));
+		const result = await runAgent(deps, makeAgent(), makeTask(), makeProject());
+		expect((await textComments(runIdOf(result))).rows).toHaveLength(1);
+	});
+
+	it('posts nothing for an @admin that only reports, and says so in the run log', async () => {
+		const deps = makeDeps(
+			createMockDocker({
+				producesOutput: true,
+				execStart: streamResult('No change. Did not re-ping @admin.'),
+			}),
+		);
+		const result = await runAgent(deps, makeAgent(), makeTask(), makeProject());
+		const runId = runIdOf(result);
+		expect((await textComments(runId)).rows).toHaveLength(0);
+		const run = await db.query<{ log_text: string }>(
+			`SELECT ${runLogTextSql('heartbeat_runs.id')} AS log_text FROM heartbeat_runs WHERE id = $1`,
+			[runId],
+		);
+		expect(run.rows[0].log_text).toContain("was not sent to the admin's inbox");
+	});
+
 	it('posts nothing when the final message carries no active mention', async () => {
 		const deps = makeDeps(
 			createMockDocker({ producesOutput: true, execStart: streamResult('Done — all tests pass.') }),

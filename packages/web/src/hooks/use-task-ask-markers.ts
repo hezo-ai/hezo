@@ -1,6 +1,10 @@
 import type { AdminMentionItem } from '@hezo/shared';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMarkAskRead, useTaskAsks } from './use-ask-groups';
+
+/** How long a failed "seen" waits before the ask may be marked again. Doubles each time it fails. */
+const RETRY_AFTER_MS = 5_000;
+const MAX_RETRY_AFTER_MS = 5 * 60_000;
 
 /** One ask on the open task, as the reader meets it during this visit. */
 export interface TaskAsk {
@@ -28,6 +32,7 @@ export function useTaskAskMarkers(projectSlug: string, taskId: string): TaskAskM
 	const { mutate } = useMarkAskRead();
 	const [met, setMet] = useState<AdminMentionItem[]>([]);
 	const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+	const failuresRef = useRef(new Map<string, number>());
 
 	// A cached list can still hold asks an earlier visit viewed, and would mark
 	// them, so marking waits for this visit's own read.
@@ -41,12 +46,21 @@ export function useTaskAskMarkers(projectSlug: string, taskId: string): TaskAskM
 			mutate(
 				{ projectSlug: ask.project_slug, askId: ask.id },
 				{
-					onError: () =>
-						setSeen((prev) => {
-							const next = new Set(prev);
-							next.delete(ask.id);
-							return next;
-						}),
+					onError: () => {
+						const failures = failuresRef.current.get(ask.id) ?? 0;
+						failuresRef.current.set(ask.id, failures + 1);
+						// The reader has seen it, so the mark stays off until it is worth
+						// asking the server again.
+						setTimeout(
+							() =>
+								setSeen((prev) => {
+									const next = new Set(prev);
+									next.delete(ask.id);
+									return next;
+								}),
+							Math.min(RETRY_AFTER_MS * 2 ** failures, MAX_RETRY_AFTER_MS),
+						);
+					},
 				},
 			);
 		},

@@ -50,6 +50,7 @@ import {
 	isMarkdownDocSlug,
 	isTextAssetMime,
 	learnedRulesCapError,
+	lintTask,
 	MAX_TASK_SUGGESTIONS_PER_TASK,
 	type McpMethodInfo,
 	matchesArchiveFilter,
@@ -169,6 +170,7 @@ import {
 } from '../services/agent-system-prompts';
 import { broadcastApprovalChange } from '../services/approval-broadcast';
 import { resolveApproval } from '../services/approval-resolve';
+import { isUnclearAskLine } from '../services/ask-groups';
 import { checkProjectAssetIds } from '../services/asset-ownership';
 import { USAGE_TOKEN_SUMS_SQL } from '../services/budget';
 import { recordChatTaskOrigin } from '../services/chat-breadcrumbs';
@@ -181,6 +183,7 @@ import {
 	fireCommentWakeups,
 	postComment,
 	resolveWarnableSlugs,
+	withdrawAdminMentions,
 } from '../services/comment-wakeups';
 import {
 	buildConnectorRecipesSkill,
@@ -489,6 +492,20 @@ function buildSilentAdminMentionWarning(content: string): string | null {
 }
 
 /**
+ * Returns a warning when the line a comment puts in the admin's inbox is too
+ * short to act on, quoting it, or null when the comment reached no inbox or its
+ * line says enough. Pure text, no DB read.
+ */
+function buildUnclearAskWarning(adminSees: string | undefined): string | null {
+	if (adminSees === undefined || !isUnclearAskLine(adminSees)) return null;
+	return (
+		`For this comment the admin's inbox shows only "${adminSees}", which says too little. ` +
+		`Edit the comment so the sentence with @${ADMIN_MENTION_SLUG} says what to do and names ` +
+		`what to do it to.`
+	);
+}
+
+/**
  * Returns a warning when markdown wraps a Hezo reference in inline backticks —
  * which renders it as inert code instead of a link — or null when nothing is
  * amiss. Tasks, project docs/skills, and teammates are flagged only when they
@@ -744,7 +761,7 @@ function withWarning<T extends object>(result: T, ...warnings: (string | null)[]
 /**
  * Attach the advisories for a task an agent wrote: the reference warnings over
  * `references`, then how the task reads and where it sits on the board (see
- * `taskQualityWarnings`). `written` carries only what the call set. Like the
+ * `taskQualityWarnings`). `written` carries only what the call changed. Like the
  * reference warnings, they never block the already-persisted write.
  */
 async function withTaskWarnings<T extends object>(
@@ -753,6 +770,7 @@ async function withTaskWarnings<T extends object>(
 	teamId: string,
 	written: { title?: string; description?: string; references?: string; placed: boolean },
 	task: T,
+	filedAfter: readonly string[] = [],
 ): Promise<T> {
 	if (auth.type !== AuthType.Agent) return task;
 	const row = task as unknown as Parameters<typeof taskQualityWarnings>[1];
@@ -766,7 +784,7 @@ async function withTaskWarnings<T extends object>(
 		task,
 		description,
 	);
-	const quality = await taskQualityWarnings(db, row, written).catch((e) => {
+	const quality = await taskQualityWarnings(db, row, written, filedAfter).catch((e) => {
 		log.error('Failed to check how a task reads:', e);
 		return [];
 	});
@@ -2102,7 +2120,10 @@ export function registerTools(
 					card,
 				);
 			}
-			return { approval_id: row.id, status: row.status, payload: row.payload };
+			return withWarning(
+				{ approval_id: row.id, status: row.status, payload: row.payload },
+				...lintTask({ title: payload.title, description: payload.description ?? '' }),
+			);
 		},
 		db,
 		{ write: true, audience: 'ceo' },
@@ -2335,7 +2356,7 @@ export function registerTools(
 			}
 			// Per-item advisories, keyed by the result index back to the source item.
 			return Promise.all(
-				results.map(async (r) => {
+				results.map(async (r, i) => {
 					if (!r.ok) return r;
 					const task = await withTaskWarnings(
 						db,
@@ -2343,6 +2364,7 @@ export function registerTools(
 						scope.teamId,
 						newTaskText(items[r.index] ?? {}),
 						r.task,
+						results.slice(i + 1).flatMap((later) => (later.ok ? [later.task.id] : [])),
 					);
 					return { ...r, task };
 				}),
@@ -2749,10 +2771,14 @@ export function registerTools(
 				auth,
 				teamId,
 				{
-					title: args.title as string | undefined,
-					description: args.description as string | undefined,
+					title: taskUpdateValueChanged(mutationBefore, 'title', updatedRow.title)
+						? updatedRow.title
+						: undefined,
+					description: taskUpdateValueChanged(mutationBefore, 'description', updatedRow.description)
+						? (updatedRow.description ?? '')
+						: undefined,
 					references: updatedText || undefined,
-					placed: args.parent_task_id !== undefined,
+					placed: mutationBefore.parent_task_id !== updatedRow.parent_task_id,
 				},
 				updatedRow,
 			);
@@ -2789,7 +2815,11 @@ export function registerTools(
 			if (r.rows.length === 0) return { error: 'Dependency already exists' };
 			const actorMemberId = auth.type === AuthType.Agent ? auth.memberId : null;
 			await reconcileBlockedStatus(db, teamId, taskId, actorMemberId, wsManager);
-			return withWarning(r.rows[0] as object, await ancestorBlockerWarning(db, taskId));
+			const deadlock = await ancestorBlockerWarning(db, taskId).catch((e) => {
+				log.error('Failed to check a blocker against the tasks above:', e);
+				return null;
+			});
+			return withWarning(r.rows[0] as object, deadlock);
 		},
 		db,
 		{ write: true },
@@ -4162,6 +4192,11 @@ export function registerTools(
 						return null;
 					}),
 				]);
+				// The receipt ships on every write, warning or not: it is a fact about what
+				// the comment delivered, not an advisory that fires when a heuristic guessed
+				// right. An agent that meant to ask sees `woke: []` with the teammate it
+				// addressed sitting in `named_not_woken`.
+				const wake = await buildWakeReceiptForTask(db, taskId, commentText, woke, knownSlugs);
 				const warning = [
 					teammateWarning,
 					passiveWarning,
@@ -4169,16 +4204,12 @@ export function registerTools(
 					backtickWarning,
 					buildUnlinkedGitHubReferenceWarning(commentText),
 					buildSilentAdminMentionWarning(commentText),
+					buildUnclearAskWarning(wake.admin_sees),
 					terminalAskWarning,
 					buildSummaryDetailsWarning(commentText),
 				]
 					.filter((w): w is string => Boolean(w))
 					.join(' ');
-				// The receipt ships on every write, warning or not: it is a fact about what
-				// the comment delivered, not an advisory that fires when a heuristic guessed
-				// right. An agent that meant to ask sees `woke: []` with the teammate it
-				// addressed sitting in `named_not_woken`.
-				const wake = await buildWakeReceiptForTask(db, taskId, commentText, woke, knownSlugs);
 				const ack = { ...commentWriteAck(row), attachment_ids: attachments.ids };
 				if (warning) return { ...ack, wake, warning };
 				return { ...ack, wake };
@@ -4192,7 +4223,7 @@ export function registerTools(
 	tool(
 		server,
 		'update_comment',
-		'Edit the text of a comment you posted earlier in THIS run - use it to fix a mistake (a typo, a broken reference, wrong markdown) instead of posting a correction as a new comment. You can only edit a text comment authored by your current run; comments from earlier runs, other agents, or humans are not editable. Editing re-runs the same notification side effects create_comment does, but idempotently: a teammate already notified by this comment is not woken again, while a mention you ADD in the edit (e.g. a bare @<agent-slug> that replaces a backticked, inert one) wakes that teammate for the first time - so fixing a missed mention by editing works. Same reference rules as create_comment: reference tasks and project docs by their bare identifier/filename, teammates with @<agent-slug>, skills by their slug, and never wrap any of these in backticks.',
+		'Edit the text of a comment you posted earlier in THIS run - use it to fix a mistake (a typo, a broken reference, wrong markdown) instead of posting a correction as a new comment. You can only edit a text comment authored by your current run; comments from earlier runs, other agents, or humans are not editable. Editing re-runs the same notification side effects create_comment does, but idempotently: a teammate already notified by this comment is not woken again, while a mention you ADD in the edit (e.g. a bare @<agent-slug> that replaces a backticked, inert one) wakes that teammate for the first time - so fixing a missed mention by editing works. Removing an @admin question withdraws it from the inbox of any admin who has not seen it yet. Same reference rules as create_comment: reference tasks and project docs by their bare identifier/filename, teammates with @<agent-slug>, skills by their slug, and never wrap any of these in backticks.',
 		{
 			project: projectArg(),
 			task_id: z.string().describe('Task identifier or UUID the comment belongs to'),
@@ -4269,8 +4300,15 @@ export function registerTools(
 				wsManager,
 			}).catch((e) => {
 				log.error('Failed to fire wakeups for edited comment:', e);
-				return [] as string[];
+				return null;
 			});
+			// An edit that takes the question out takes it out of the inbox too, unless
+			// someone has seen it. Left there, it would block the task with no question.
+			if (woke && !woke.includes(ADMIN_MENTION_SLUG)) {
+				await withdrawAdminMentions(db, args.comment_id as string, teamId, wsManager).catch((e) =>
+					log.error('Failed to withdraw the ask an edit removed:', e),
+				);
+			}
 			trackBackground(
 				recordTaskLinks(
 					db,
@@ -4289,7 +4327,7 @@ export function registerTools(
 				db,
 				taskId,
 				args.content as string,
-				woke,
+				woke ?? [],
 				knownSlugs,
 			);
 			const [teammateWarning, passiveWarning, narratedWarning, backtickWarning] = await Promise.all(
@@ -4321,6 +4359,7 @@ export function registerTools(
 				backtickWarning,
 				buildUnlinkedGitHubReferenceWarning(args.content as string),
 				buildSilentAdminMentionWarning(args.content as string),
+				buildUnclearAskWarning(wake.admin_sees),
 				buildSummaryDetailsWarning(args.content as string),
 			]
 				.filter((w): w is string => Boolean(w))

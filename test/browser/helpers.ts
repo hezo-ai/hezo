@@ -914,3 +914,76 @@ export async function expandEventGroups(page: Page): Promise<number> {
 	}
 	return opened;
 }
+
+/** Mint an active (admin-minted) API key; returns its one-time raw token. */
+export async function mintApiKey(page: Page, token: string): Promise<string> {
+	const res = await page.request.post('/api/api-keys', {
+		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+		data: { name: uniqueName('inbox-seed') },
+	});
+	if (!res.ok()) throw new Error(`mintApiKey failed — ${res.status()} ${await res.text()}`);
+	return ((await res.json()) as { data: { key: string } }).data.key;
+}
+
+/**
+ * Post a comment through the MCP surface as the API key. The key authors as its
+ * own identity (not the session user), so an `@admin` mention is NOT excluded by
+ * author and reaches the logged-in superuser's inbox — the only HTTP path that
+ * seeds a self-mention for the session user.
+ */
+export async function mcpCreateComment(
+	page: Page,
+	apiKey: string,
+	projectSlug: string,
+	taskId: string,
+	content: string,
+): Promise<void> {
+	const res = await page.request.post('/mcp', {
+		headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+		data: {
+			jsonrpc: '2.0',
+			id: 1,
+			method: 'tools/call',
+			params: {
+				name: 'create_comment',
+				arguments: { project: projectSlug, task_id: taskId, content },
+			},
+		},
+	});
+	if (!res.ok()) throw new Error(`mcpCreateComment failed — ${res.status()} ${await res.text()}`);
+	const body = (await res.json()) as {
+		error?: unknown;
+		result?: { isError?: boolean; content?: Array<{ text?: string }> };
+	};
+	if (body.error) throw new Error(`create_comment JSON-RPC error: ${JSON.stringify(body.error)}`);
+	if (body.result?.isError) {
+		throw new Error(`create_comment tool error: ${JSON.stringify(body.result.content)}`);
+	}
+}
+
+/** A fresh project with one task, and an API key whose comments can ask the session user. */
+export async function seedAskableTask(
+	page: Page,
+	token: string,
+	title: string,
+): Promise<{
+	project: { id: string; slug: string };
+	task: { id: string; identifier: string };
+	apiKey: string;
+}> {
+	const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+	const projRes = await createProjectAndClearPlanning(page, '', token, {
+		name: uniqueName(title),
+		description: `${title} spec.`,
+	});
+	const project = ((await projRes.json()) as { data: { id: string; slug: string } }).data;
+	const agentsRes = await page.request.get(`/api/projects/${project.slug}/agents`, { headers });
+	const agents = ((await agentsRes.json()) as { data: Array<{ id: string; slug: string }> }).data;
+	const assignee = agents.find((a) => a.slug === 'captain') ?? agents[0];
+	const taskRes = await page.request.post(`/api/projects/${project.slug}/tasks`, {
+		headers,
+		data: { project_id: project.id, title, assignee_id: assignee.id },
+	});
+	const task = ((await taskRes.json()) as { data: { id: string; identifier: string } }).data;
+	return { project, task, apiKey: await mintApiKey(page, token) };
+}

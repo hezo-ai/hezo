@@ -81,7 +81,7 @@ test('the admin picks the task that replaces this one, and both pages link to ea
 });
 
 test('a refusal says what stands in the way and leaves the dialog open', async () => {
-	const { user, findByTestId, findAllByTestId, findByRole } = await openOldTask(
+	const { seeded, user, findByTestId, findAllByTestId, findByRole } = await openOldTask(
 		async (ws, slug, old) => {
 			await getTestContext().apiBase(`/api/projects/${slug}/tasks/${old.id}/sub-tasks`, {
 				method: 'POST',
@@ -90,10 +90,15 @@ test('a refusal says what stands in the way and leaves the dialog open', async (
 			});
 		},
 	);
+	// A sub-task cannot carry its own parent's work on, so it is not offered.
+	const offered = await findAllByTestId('supersede-choice');
+	expect(offered.map((c) => c.textContent).join()).not.toContain('Measure the site');
 	await user.type(await findByTestId('supersede-search'), 'two steps');
 	await waitFor(async () => expect(await findAllByTestId('supersede-choice')).toHaveLength(1));
 	await user.click(await findByTestId('supersede-choice'));
 	await user.click(await findByTestId('confirm-dialog-confirm'));
-	expect((await findByRole('alert')).textContent).toContain('sub-task still open');
+	expect((await findByRole('alert')).textContent).toBe(
+		`${seeded.old} still has open sub-tasks. Close or move them first.`,
+	);
 	await findByTestId('confirm-dialog');
 });

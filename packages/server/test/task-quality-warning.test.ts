@@ -92,7 +92,7 @@ describe('task quality warnings', () => {
 		const nested = await createTask('Write the launch post', { parent_task_id: first.identifier });
 		expect(nested.warning).toBeUndefined();
 		expect((await createTask('Redo: write launch post')).warning).toContain(
-			`${first.identifier} is open with the same title`,
+			`${first.identifier} is open with a matching title`,
 		);
 		await db.query(`UPDATE tasks SET status = 'cancelled' WHERE title ILIKE '%launch post%'`);
 		expect((await createTask('Write the launch post')).warning).toBeUndefined();
@@ -145,6 +145,26 @@ describe('task quality warnings', () => {
 		expect(results.map((r) => r.task.warning !== undefined)).toEqual([false, false, true]);
 	});
 
+	it('points only the second of two twins in a batch at the first', async () => {
+		const item = { description: 'The signs.', assignee_slug: 'captain' };
+		const results = await asAgent<Array<{ ok: boolean; task: Written }>>('create_tasks', {
+			items: [
+				{ title: 'Paint the signs', ...item },
+				{ title: 'Paint signs', ...item },
+			],
+		});
+		expect(results[0].task.warning).toBeUndefined();
+		expect(results[1].task.warning).toContain(`${results[0].task.identifier} is open`);
+	});
+
+	it('does not call work on two different tasks the same work', async () => {
+		const first = await createTask('Bake the bread');
+		const second = await createTask('Bake the cakes');
+		await createTask(`Taste ${first.identifier} results`);
+		const other = await createTask(`Taste ${second.identifier} results`);
+		expect(other.warning).not.toContain('matching title');
+	});
+
 	it('on an update, judges only the fields the call changed', async () => {
 		const task = await createTask('Review', { description: undefined });
 		const prioritised = await asAgent(
@@ -161,5 +181,80 @@ describe('task quality warnings', () => {
 		);
 		expect(renamed.warning).toContain('names a file');
 		expect(renamed.warning).not.toContain('no description');
+		const resent = await asAgent(
+			'update_task',
+			{ task_id: task.identifier, title: 'Update menu.md', priority: 'low' },
+			task.id,
+		);
+		expect(resent.warning).toBeUndefined();
+	});
+
+	it('flags a move that puts a sub-task under the task it waits on', async () => {
+		const top = await createTask('Open the bakery');
+		const branch = await createTask('Fit the ovens');
+		const waiter = await createTask('Test the ovens', {
+			parent_task_id: branch.identifier,
+			blocked_by_task_ids: [top.identifier],
+		});
+		expect(waiter.warning).toBeUndefined();
+		const moved = await asAgent(
+			'update_task',
+			{ task_id: branch.identifier, parent_task_id: top.identifier },
+			branch.id,
+		);
+		expect(moved.error).toBeUndefined();
+		expect(moved.warning).toContain(`${waiter.identifier} waits on ${top.identifier}`);
+	});
+});
+
+describe('a feature filed as one task with its steps underneath', () => {
+	const statusOf = async (id: string) =>
+		(await db.query<{ status: string }>('SELECT status::text FROM tasks WHERE id = $1', [id]))
+			.rows[0].status;
+	const finish = async (task: Written) => {
+		const done = await asAgent(
+			'update_task',
+			{ task_id: task.identifier, status: 'done' },
+			task.id,
+		);
+		expect(done.error).toBeUndefined();
+	};
+
+	it('runs its steps in order, warns about nothing, and is freed once the last one closes', async () => {
+		const spec = await createTask('Agree how card payments will work');
+		const feature = await createTask('Let customers pay by card', {
+			blocked_by_task_ids: [spec.identifier],
+		});
+		const step = (title: string, after: Written) =>
+			createTask(title, {
+				parent_task_id: feature.identifier,
+				blocked_by_task_ids: [after.identifier],
+			});
+		const build = await step('Build the card payment page', spec);
+		const review = await step('Review the card payment page', build);
+		const deploy = await step('Put card payments live', review);
+		const edge = await asAgent('add_task_blocker', {
+			task_id: feature.identifier,
+			blocked_by_task_id: deploy.identifier,
+		});
+		for (const written of [feature, build, review, deploy, edge]) {
+			expect(written.error).toBeUndefined();
+			expect(written.warning).toBeUndefined();
+		}
+
+		for (const [closing, next] of [
+			[spec, build],
+			[build, review],
+			[review, deploy],
+		]) {
+			expect(await statusOf(next.id)).toBe('blocked');
+			await finish(closing);
+			expect(await statusOf(next.id)).not.toBe('blocked');
+			expect(await statusOf(feature.id)).toBe('blocked');
+		}
+		await finish(deploy);
+		expect(await statusOf(feature.id)).not.toBe('blocked');
+		await finish(feature);
+		expect(await statusOf(feature.id)).toBe('done');
 	});
 });

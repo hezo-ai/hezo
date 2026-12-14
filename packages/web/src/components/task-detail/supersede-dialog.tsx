@@ -1,13 +1,21 @@
 import { OPEN_TASK_STATUSES } from '@hezo/shared';
 import { useEffect, useState } from 'react';
 import { type Task, useSupersedeTask, useTasks } from '../../hooks/use-tasks';
-import { useI18n } from '../../lib/i18n';
+import { ApiError } from '../../lib/api';
+import { type MessageKey, useI18n } from '../../lib/i18n';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { Input } from '../ui/input';
 
 const SEARCH_DEBOUNCE_MS = 150;
 /** Tasks offered at once. A longer list is what the search is for. */
 const MAX_CHOICES = '20';
+
+/** What stands in the way, by the code the server refuses with. */
+const REFUSALS: Partial<Record<string, MessageKey>> = {
+	TASK_CLOSED: 'tasks.supersede.error.closed',
+	REPLACEMENT_CLOSED: 'tasks.supersede.error.replacementClosed',
+	OPEN_SUB_TASKS: 'tasks.supersede.error.openSubTasks',
+};
 
 interface Props {
 	open: boolean;
@@ -47,7 +55,9 @@ export function SupersedeDialog({ open, onOpenChange, projectId, task, onSuperse
 		},
 		{ enabled: open, keepPrevious: true },
 	);
-	const choices = data?.data.filter((choice) => choice.id !== task.id);
+	const choices = data?.data.filter(
+		(choice) => choice.id !== task.id && choice.parent_task_id !== task.id,
+	);
 
 	return (
 		<ConfirmDialog
@@ -57,8 +67,10 @@ export function SupersedeDialog({ open, onOpenChange, projectId, task, onSuperse
 			description={t('tasks.supersede.prompt')}
 			confirmLabel={t('tasks.supersede.confirm')}
 			cancelLabel={t('tasks.supersede.keep')}
-			// The server names what stands in the way, such as a sub-task still open.
-			errorLabel={(e) => (e instanceof Error ? e.message : t('common.actionFailed'))}
+			errorLabel={(e) => {
+				const refusal = e instanceof ApiError ? REFUSALS[e.code] : undefined;
+				return t(refusal ?? 'common.actionFailed', { task: task.identifier });
+			}}
 			variant="danger"
 			confirmDisabled={!picked}
 			onConfirm={async () => {

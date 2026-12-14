@@ -217,6 +217,32 @@ describe('GET /inbox/ask-groups', () => {
 		]);
 	});
 
+	it('orders cards by the ask each one shows, not by one already seen', async () => {
+		const other = await ctx.db.query<{ id: string }>(
+			`WITH src AS (SELECT * FROM tasks WHERE id = $1)
+			 INSERT INTO tasks (team_id, project_id, number, identifier, title, assignee_id)
+			 SELECT team_id, project_id, 9100, 'ORDER-1', 'Seen since', assignee_id FROM src
+			 RETURNING id`,
+			[taskId],
+		);
+		const asks = await ctx.db.query<{ id: string }>(
+			`WITH c AS (
+			   INSERT INTO task_comments (task_id, author_member_id, content_type, content)
+			   SELECT $1, $2, 'text'::comment_content_type, '{"text":"@admin order?"}'::jsonb
+			     FROM generate_series(1, 2) RETURNING id
+			 )
+			 INSERT INTO admin_mentions (team_id, task_id, comment_id, user_id, created_at, read_at)
+			 SELECT $3, $1, c.id, $4,
+			        CASE WHEN n = 1 THEN now() - interval '3 days' ELSE now() + interval '1 hour' END,
+			        CASE WHEN n = 2 THEN now() END
+			   FROM (SELECT id, row_number() OVER () AS n FROM c) c RETURNING id`,
+			[other.rows[0].id, captainId, teamId, adminUserId],
+		);
+		expect(asks.rows).toHaveLength(2);
+		expect((await groups()).map((g) => g.task_id)).toEqual([taskId, other.rows[0].id]);
+		await ctx.db.query('DELETE FROM tasks WHERE id = $1', [other.rows[0].id]);
+	});
+
 	it('archived=true groups only archived asks', async () => {
 		await insertMention(await insertComment('archived mention'), { archived: true, read: true });
 		const archived = await groups('?archived=true');
@@ -295,12 +321,29 @@ describe('buildAskLine', () => {
 		);
 	});
 
-	it('never shows the collapsed technical details', () => {
+	it('shows a question that sits in the technical details, and never the rest of them', () => {
 		expect(
 			buildAskLine({
 				text: `The account expired.\n\n${SUMMARY_DETAILS_HEADING}\n\n@admin reconnect it.`,
 			}),
+		).toBe('Reconnect it.');
+		expect(
+			buildAskLine({
+				text: `@admin renew the account.\n\n${SUMMARY_DETAILS_HEADING}\n\n@admin the log is long.`,
+			}),
+		).toBe('Renew the account.');
+		expect(
+			buildAskLine({ text: `The account expired.\n\n${SUMMARY_DETAILS_HEADING}\n\nA log.` }),
 		).toBe('The account expired.');
+	});
+
+	it('does not stop at an abbreviation, and passes over a line that only copies the admin in', () => {
+		expect(buildAskLine({ text: '@admin choose e.g. red or blue. Thanks.' })).toBe(
+			'Choose e.g. red or blue.',
+		);
+		expect(buildAskLine({ text: 'cc @admin\n\n@admin approve the budget.' })).toBe(
+			'Approve the budget.',
+		);
 	});
 
 	it('cuts a long ask with an ellipsis, and reads a body without text as empty', () => {

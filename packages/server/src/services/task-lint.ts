@@ -1,9 +1,10 @@
 import {
-	duplicateTitleKey,
+	isSameTopic,
 	type LintableTask,
 	lintTask,
 	TERMINAL_TASK_STATUSES,
 	titleTaskReferences,
+	titleTopic,
 } from '@hezo/shared';
 import type { Db } from '../db/database';
 
@@ -20,32 +21,39 @@ interface WrittenTask {
 }
 
 /**
- * A sub-task that waits on a task above it. The parent cannot be done while the
- * sub-task is open, and the sub-task does not start until the parent is, so
- * neither ever moves. The other way round, a parent waiting on its sub-task, is
- * ordinary.
+ * A sub-task that waits on a task above it, whether it is the task itself or one
+ * further down that moved along with it. The task above cannot be done while the
+ * sub-task is open, and the sub-task does not start until it is, so neither ever
+ * moves. The other way round, a parent waiting on its sub-task, is ordinary.
  */
 export async function ancestorBlockerWarning(db: Db, taskId: string): Promise<string | null> {
-	const r = await db.query<{ identifier: string }>(
+	const r = await db.query<{ blocker: string; waiter: string }>(
 		`WITH RECURSIVE above AS (
 		   SELECT parent_task_id AS id FROM tasks WHERE id = $1
 		   UNION
 		   SELECT t.parent_task_id FROM tasks t JOIN above a ON a.id = t.id
+		 ), below AS (
+		   SELECT $1::uuid AS id
+		   UNION
+		   SELECT t.id FROM tasks t JOIN below w ON t.parent_task_id = w.id
 		 )
-		 SELECT b.identifier
+		 SELECT b.identifier AS blocker, w.identifier AS waiter
 		   FROM above a
-		   JOIN task_dependencies d ON d.blocked_by_task_id = a.id AND d.task_id = $1
+		   JOIN task_dependencies d ON d.blocked_by_task_id = a.id
+		   JOIN below ON below.id = d.task_id
 		   JOIN tasks b ON b.id = a.id
-		  WHERE b.status <> ALL($2::task_status[])
+		   JOIN tasks w ON w.id = d.task_id
+		  WHERE b.status <> ALL($2::task_status[]) AND w.status <> ALL($2::task_status[])
+		  ORDER BY (w.id = $1) DESC, w.identifier
 		  LIMIT 1`,
 		[taskId, TERMINAL_TASK_STATUSES],
 	);
-	const blocker = r.rows[0]?.identifier;
-	if (!blocker) return null;
+	if (r.rows.length === 0) return null;
+	const { blocker, waiter } = r.rows[0];
 	return (
-		`This task waits on ${blocker}, which it sits under. ${blocker} cannot be done while this ` +
-		'task is open, so neither will ever start. Remove the blocker with remove_task_blocker, or ' +
-		'move this task out from under it.'
+		`${waiter} waits on ${blocker}, which it sits under. ${blocker} cannot be done while ` +
+		`${waiter} is open, so neither will ever finish. Remove the blocker with ` +
+		`remove_task_blocker, or move ${waiter} out from under ${blocker}.`
 	);
 }
 
@@ -71,26 +79,36 @@ async function duplicateTitleWarning(
 	db: Db,
 	task: WrittenTask,
 	title: string,
+	filedAfter: readonly string[],
 ): Promise<string | null> {
-	const key = duplicateTitleKey(title);
-	if (!key) return null;
+	const topic = titleTopic(title);
+	if (!topic) return null;
 	const siblings = await db.query<{ identifier: string; title: string }>(
 		`SELECT t.identifier, t.title
 		   FROM tasks t
 		   LEFT JOIN tasks p ON p.id = t.parent_task_id
 		  WHERE t.project_id = $1
 		    AND t.parent_task_id IS NOT DISTINCT FROM $2::uuid
-		    AND t.id <> $3
+		    AND t.id <> ALL($3::uuid[])
 		    AND t.status <> ALL($4::task_status[])
 		    AND COALESCE(p.rules, '') !~* $5
 		  ORDER BY t.updated_at DESC
 		  LIMIT ${DUPLICATE_SCAN_LIMIT}`,
-		[task.project_id, task.parent_task_id, task.id, TERMINAL_TASK_STATUSES, STANDING_RULES_RE],
+		[
+			task.project_id,
+			task.parent_task_id,
+			[task.id, ...filedAfter],
+			TERMINAL_TASK_STATUSES,
+			STANDING_RULES_RE,
+		],
 	);
-	const twin = siblings.rows.find((row) => duplicateTitleKey(row.title) === key);
+	const twin = siblings.rows.find((row) => {
+		const other = titleTopic(row.title);
+		return other !== null && isSameTopic(topic, other);
+	});
 	if (!twin) return null;
 	return (
-		`${twin.identifier} is open with the same title. If it is the same work, continue it there ` +
+		`${twin.identifier} is open with a matching title. If it is the same work, continue it there ` +
 		'and cancel this one; if not, make the titles tell them apart.'
 	);
 }
@@ -98,17 +116,20 @@ async function duplicateTitleWarning(
 /**
  * Advice on a task an agent just wrote: how it reads, and whether it repeats or
  * deadlocks work already on the board. `written` carries only the fields the
- * call set. Never a reason to refuse the write.
+ * call changed. `filedAfter` lists tasks the same call filed later, so that of two
+ * twins only the second is told about the first. Never a reason to refuse the
+ * write.
  */
 export async function taskQualityWarnings(
 	db: Db,
 	task: WrittenTask,
 	written: LintableTask & { placed: boolean },
+	filedAfter: readonly string[] = [],
 ): Promise<string[]> {
 	const { title, placed } = written;
 	const fromBoard = await Promise.all([
 		title === undefined ? null : titleReferenceWarning(db, task, title),
-		title === undefined ? null : duplicateTitleWarning(db, task, title),
+		title === undefined ? null : duplicateTitleWarning(db, task, title, filedAfter),
 		placed ? ancestorBlockerWarning(db, task.id) : null,
 	]);
 	return [...lintTask(written), ...fromBoard.filter((w): w is string => w !== null)];

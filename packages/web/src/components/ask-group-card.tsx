@@ -26,14 +26,17 @@ function Age({ iso }: { iso: string }) {
 export function AskGroupCard({
 	group,
 	showTeam = false,
+	archived = false,
 }: {
 	group: AdminAskGroup;
 	showTeam?: boolean;
+	/** Out of the inbox, where nothing waits on the reader however little they saw. */
+	archived?: boolean;
 }) {
 	const i18n = useI18n();
 	const { t, plural } = i18n;
 	const { latest } = group;
-	const unread = group.unread_count > 0;
+	const unread = !archived && group.unread_count > 0;
 	// The stylesheet's unlayered border colour outranks every plain border
 	// utility, so the strip has to be marked important to show at all.
 	const stateClass = unread
@@ -63,7 +66,7 @@ export function AskGroupCard({
 				{group.has_credential_request && <Badge color="warning">{t('ask.accessTag')}</Badge>}
 				{showTeam && <span>{group.team_slug}</span>}
 				<span data-testid="ask-group-age">
-					{group.unread_count > 1 && group.oldest_unread_at ? (
+					{unread && group.unread_count > 1 && group.oldest_unread_at ? (
 						<Trans
 							k="ask.ages"
 							vars={{
@@ -90,7 +93,9 @@ export function AskGroupCard({
 						k={askSentenceKey(latest.content_type)}
 						vars={{
 							who: <span className="font-semibold">{latest.author_display_name}</span>,
-							task: <span className="font-medium text-accent">{group.task_identifier}</span>,
+							task: (
+								<span className="font-medium text-accent-soft-fg">{group.task_identifier}</span>
+							),
 						}}
 					/>
 				</span>

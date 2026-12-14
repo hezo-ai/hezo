@@ -74,8 +74,9 @@ function readsAsAsk(block: string): boolean {
 // Sentence boundary: terminal punctuation followed by whitespace, or a line
 // break. `.` inside a filename (`stock-JOBY.md is verified`) is NOT a boundary
 // because the lookbehind requires whitespace after it, so an entity reference
-// never splits a sentence away from its own ask.
-const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\n+/;
+// never splits a sentence away from its own ask. Nor is the one that ends an
+// abbreviation, which is always followed by more of the same sentence.
+const SENTENCE_SPLIT_RE = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs|approx)\.)\s+|\n+/i;
 
 /**
  * REFERENTIAL frames — the closed set of grammatical shapes in which naming a
@@ -293,7 +294,7 @@ function escapeRegExp(value: string): string {
 // ping I sent". Deliberately narrow — `mentioned`/`pinged` are excluded because
 // "@admin mentioned that …" narrates the *person speaking* (whose fix is the
 // passive `@@`), not the mention token (whose fix is backticks).
-const MENTION_NOUN_RE_SRC = String.raw`(?:@-)?(?:mention|ping)s?`;
+const MENTION_NOUN_RE_SRC = String.raw`(?:@-|re-?)?(?:mention|ping)s?`;
 
 // In the token-then-noun order, narrated position also requires a determiner in
 // front of the token — "the @admin mention", "an unanswered @architect ping" —
@@ -328,14 +329,12 @@ function activeMentionSpans(text: string, slug: string): MentionSpan[] {
 }
 
 /**
- * Whether the token at `span` is named as a noun ("the @admin mention", "a
+ * Whether the token between `before` and `after` is named as a noun ("the @admin mention", "a
  * mention of @admin") rather than used to address anyone. Both orders count: a
  * determiner-anchored token before the noun, and the noun before an
  * `of`/`from`/`by` token.
  */
-function isNarratedSpan(text: string, span: MentionSpan): boolean {
-	const before = text.slice(0, span.start);
-	const after = text.slice(span.end);
+function isNarratedMention(before: string, after: string): boolean {
 	return (
 		(MENTION_NOUN_AFTER_RE.test(after) && NARRATED_BEFORE_RE.test(before)) ||
 		MENTION_NOUN_BEFORE_RE.test(before)
@@ -344,15 +343,57 @@ function isNarratedSpan(text: string, span: MentionSpan): boolean {
 
 /** Whether any active `@<slug>` in `text` sits in narrated position. */
 function isNarratedMentionPosition(text: string, slug: string): boolean {
-	return activeMentionSpans(text, slug).some((span) => isNarratedSpan(text, span));
+	return activeMentionSpans(text, slug).some((span) =>
+		isNarratedMention(text.slice(0, span.start), text.slice(span.end)),
+	);
 }
 
-// A negated act of contacting someone, ending right where the mention starts:
-// "did not re-ping", "without asking", "no need to notify". Only contact verbs
-// count. A negated verb of any other kind leaves the mention an ask - "cannot
-// ship without @admin approval" is waiting on the admin, not declining to write.
-const NEGATED_CONTACT_BEFORE_RE =
-	/(?:\b(?:not|never|without|cannot|no\s+(?:longer|need\s+to)|avoid(?:s|ed|ing)?|skip(?:s|ped|ping)?)|n['’]t)\s+(?:\w+\s+){0,2}(?:re-?)?(?:ping|ask|mention|notif|tag|wak|bother|contact|disturb)\w*\s+(?:the\s+)?$/i;
+const CONTACT_WORD_RE_SRC = String.raw`(?:re-?)?(?:ping|ask|mention|notif|tag|wak|bother|contact|disturb|remind)\w*`;
+// What may stand between the contact word and the mention it governs: another
+// person contacted with them, a preposition, an article, emphasis marks.
+const CONTACT_OBJECT_LEAD_RE_SRC = String.raw`\s+(?:(?:the\s+)?@{0,2}[\w-]+\s+(?:or|and|nor)\s+)?(?:to\s+|with\s+)?(?:the\s+)?[*_]{0,3}`;
+
+// An act of contacting someone that did not happen, or already did, ending right
+// where the mention starts: "did not re-ping", "instead of asking", "already
+// asked". Only contact words count. A negated verb of any other kind leaves the
+// mention an ask - "cannot ship without @admin approval" is waiting on the
+// admin, not declining to write.
+const REPORTED_CONTACT_BEFORE_RE = new RegExp(
+	String.raw`(?:(?:\b(?:not?|never|nothing|without|cannot|instead\s+of|rather\s+than|h[oe]ld(?:ing)?\s+off|refrain(?:ed|ing)?|avoid(?:s|ed|ing)?|skip(?:s|ped|ping)?)|n['’]t)\s+(?:\w+\s+){0,2}|\balready\s+)${CONTACT_WORD_RE_SRC}${CONTACT_OBJECT_LEAD_RE_SRC}$`,
+	'i',
+);
+
+// Two negatives: work that stops until the contact is made. "Cannot go out
+// without asking @admin" says the opposite of "went on without asking @admin".
+const REQUIRED_CONTACT_BEFORE_RE =
+	/(?:\b(?:cannot|not?|nothing|nobody|never|unable|impossible)\b|n['’]t\b)[^,:;]*\b(?:without|until|before|unless|but|except|avoid\w*|skip\w*)\s[^,:;]*$/i;
+
+// Work that has stopped, said after the mention: "without asking @admin I can't
+// proceed".
+const BLOCKED_AFTER_RE = /\b(?:cannot|can['’]t|unable|blocked|stuck)\b/i;
+
+// A contact the author waits for or is making: "I need a ping from @admin with the
+// code", "raising the @admin mention again".
+const NEEDED_CONTACT_BEFORE_RE =
+	/(?<!\bno\s+)\b(?:needs?|needed|needing|requires?|required|requiring|await(?:s|ing)?|waiting\s+(?:for|on)|raising|repeating|(?:re-?)?sending)\b/i;
+
+// "Have not asked @admin yet" leaves the question open.
+const STILL_TO_CONTACT_AFTER_RE = /^[*_]*\s+(?:[\w\s]{0,30}\b)?(?:yet|(?:until|before)\s+now)\b/i;
+
+/** What a reported contact would have been for: "did not ask @admin for approval". */
+const CONTACT_PURPOSE_AFTER_RE = /^[*_]*\s+(?:again\s+)?(?:for|about)\s+(?:\w+\s+)?\w+/i;
+
+/** Where a sentence turns from the report to something else. */
+const CLAUSE_TURN_RE = /[:;()—–]|\s-{1,2}\s|\bbut\b/i;
+
+// Wording that only says where an earlier ask stands.
+const ASK_STATUS_RE =
+	/\b(?:already|earlier|previous(?:ly)?|prior|still|pending|existing|unchanged|stands?|nothing|sent|posted|(?:un)?answered|no\s+(?:reply|answer|change|news|response))\b/i;
+// Wording that wants something done, whatever else the clause says.
+const DEMAND_RE =
+	/\b(?:needs?|needed|must|ha(?:s|ve)\s+to|approve|confirm|decide|choose|pick|please|kindly|you|your)\b|\?/i;
+/** The requests a sentence about a mention cannot contain by accident. */
+const PLAIN_REQUEST_RE = /\b(?:please|kindly)\b|\?/i;
 
 /** Text of the same length with code blanked, so offsets still address the original. */
 function blankCode(text: string): string {
@@ -363,7 +404,7 @@ function blankCode(text: string): string {
 /** The offsets of the sentence of `text` that contains `index`. */
 function sentenceSpanAt(text: string, index: number): MentionSpan {
 	let start = 0;
-	for (const boundary of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'g'))) {
+	for (const boundary of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'gi'))) {
 		if (boundary.index >= index) return { start, end: boundary.index };
 		start = boundary.index + boundary[0].length;
 	}
@@ -378,23 +419,75 @@ export interface AdminAskSpan {
 	sentence: MentionSpan;
 }
 
+/** How much of a sentence either side of a mention is read to judge it. */
+const CONTACT_CONTEXT_CHARS = 400;
+
 /**
- * The first active `@admin` in `text` that addresses the admin, or null when
- * every one only talks about contacting them. Two uses are reports rather than
- * asks: the token named as a noun ("the @admin mention in TASK-7"), and the
- * object of a negated contact verb ("did not re-ping @admin") in a sentence that
- * asks for nothing else.
+ * Whether the mention only reports on contacting the admin. Two uses can: the
+ * token named as a noun ("the @admin mention in TASK-7"), and the object of a
+ * contact that did not happen or already did ("did not re-ping @admin"). Either
+ * one still asks when the same sentence waits for that contact or goes on to want
+ * something. In doubt this says no: a report that reaches the inbox costs a
+ * glance, and an ask that does not is lost.
  */
-export function findAdminAsk(text: string): AdminAskSpan | null {
+function onlyReportsContact(prose: string, mention: MentionSpan, sentence: MentionSpan): boolean {
+	const before = prose.slice(
+		Math.max(sentence.start, mention.start - CONTACT_CONTEXT_CHARS),
+		mention.start,
+	);
+	const after = prose.slice(
+		mention.end,
+		Math.min(sentence.end, mention.end + CONTACT_CONTEXT_CHARS),
+	);
+	const narrated = isNarratedMention(before, after);
+	if (!narrated && !REPORTED_CONTACT_BEFORE_RE.test(before)) return false;
+	if (REQUIRED_CONTACT_BEFORE_RE.test(before)) return false;
+	if (STILL_TO_CONTACT_AFTER_RE.test(after) || BLOCKED_AFTER_RE.test(after)) return false;
+	if (narrated && NEEDED_CONTACT_BEFORE_RE.test(before)) return false;
+
+	const turn = CLAUSE_TURN_RE.exec(after);
+	const rest = turn ? after.slice(turn.index + turn[0].length) : '';
+	if (/\w/.test(rest) && (DEMAND_RE.test(rest) || !ASK_STATUS_RE.test(rest))) return false;
+
+	const [report, ...asides] = (turn ? after.slice(0, turn.index) : after)
+		.replace(CONTACT_PURPOSE_AFTER_RE, '')
+		.split(',');
+	if (asides.some((aside) => DEMAND_RE.test(aside))) return false;
+	const told = before + report;
+	return !(narrated ? PLAIN_REQUEST_RE.test(told) : readsAsAsk(told));
+}
+
+// A line that only copies people in. It still notifies, but it is not the question.
+const COURTESY_LINE_RE =
+	/^\W*(?:cc|fyi|thanks|thank\s+you)\b[\s:,]*(?:@{1,2}[\w-]+[\s,&]*(?:and\s+)?)+\W*$/i;
+
+/**
+ * Every active `@admin` in `text` that addresses the admin, in order, without
+ * the ones that only talk about contacting them (see {@link onlyReportsContact}).
+ * Lines that merely copy the admin in count only when nothing else asks.
+ */
+function adminAsks(text: string): (AdminAskSpan & { index: number })[] {
 	const prose = blankCode(text);
-	for (const mention of activeMentionSpans(prose, ADMIN_MENTION_SLUG)) {
-		if (isNarratedSpan(prose, mention)) continue;
-		const sentence = sentenceSpanAt(prose, mention.start);
-		const negated = NEGATED_CONTACT_BEFORE_RE.test(prose.slice(sentence.start, mention.start));
-		if (negated && !readsAsAsk(prose.slice(sentence.start, sentence.end))) continue;
-		return { mention, sentence };
-	}
-	return null;
+	const asks = activeMentionSpans(prose, ADMIN_MENTION_SLUG)
+		.map((mention, index) => ({ mention, index, sentence: sentenceSpanAt(prose, mention.start) }))
+		.filter(({ mention, sentence }) => !onlyReportsContact(prose, mention, sentence));
+	const questions = asks.filter(
+		({ sentence }) => !COURTESY_LINE_RE.test(prose.slice(sentence.start, sentence.end)),
+	);
+	return questions.length > 0 ? questions : asks;
+}
+
+/** Where `text` first asks the admin something, or null when it never does. */
+export function findAdminAsk(text: string): AdminAskSpan | null {
+	return adminAsks(text)[0] ?? null;
+}
+
+/**
+ * Which active `@admin` in `text` a reader has to reach to have seen all it asks:
+ * its position among them, counted from zero. Null when nothing asks.
+ */
+export function lastAdminAskIndex(text: string): number | null {
+	return adminAsks(text).at(-1)?.index ?? null;
 }
 
 /**

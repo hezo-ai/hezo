@@ -67,6 +67,7 @@ import {
 	detectPassiveTeammateAsks,
 	detectUnlinkedTeammateAsks,
 	extractNotifiedSlugs,
+	hasSilentAdminMention,
 } from '../lib/mentions';
 import { credentialSecretValues, SecretMasker } from '../lib/secret-masker';
 import { terminalStatusParams, withTransaction } from '../lib/sql';
@@ -3236,6 +3237,12 @@ export async function runAgent(
 					const finalMessage = parser.getFinalAssistantMessage();
 					if (finalMessage?.trim()) {
 						const activeMentions = extractNotifiedSlugs(finalMessage);
+						if (hasSilentAdminMention(finalMessage)) {
+							emit(
+								'stdout',
+								`\n[runner] NOTE: this run's final message names @admin only to report on contacting them, so it was not sent to the admin's inbox. A question for the admin has to be a comment that asks it directly.\n`,
+							);
+						}
 						// Name-only asks — a handoff written in a form that wakes nobody —
 						// scoped to the run team's roster + HQ instance agents + @admin (the
 						// slugs a mention here can wake). Both spellings count: the bare/bold

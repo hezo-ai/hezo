@@ -113,6 +113,10 @@ describe('message catalogs', () => {
 	 * keep the reason obvious.
 	 */
 	const IDENTICAL_TO_ENGLISH_OK: Record<string, readonly string[]> = {
+		// "Open" is the ordinary Dutch word for a task nobody has closed, as in
+		// `tasks.supersede.none`. "Lopend" would say the work is running.
+		'dashboard.workInFlight.open.one': ['nl'],
+		'dashboard.workInFlight.open.other': ['nl'],
 		// "Team" and "Budget" are both the German words, ampersand and all; the
 		// other languages differ at least in case or conjunction (Team & budget,
 		// Team e budget, Équipe et budget, ...).

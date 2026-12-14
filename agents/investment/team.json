@@ -68,6 +68,10 @@
 	],
 	"changelog": [
 		{
+			"version": 32,
+			"notes": "The Captain now names the stock or sector in the title of a task that covers one, so two research tasks can be told apart on the board. Standing tasks, team contexts and prompts still leave tickers out."
+		},
+		{
 			"version": 31,
 			"notes": "The Captain's team coherence review now opens only when the roster changes. An edit to a system prompt, a role description or the Custom Prompt no longer opens one."
 		},

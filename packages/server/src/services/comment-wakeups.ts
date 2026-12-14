@@ -21,6 +21,7 @@ import {
 } from '../lib/mentions';
 import { withTransaction } from '../lib/sql';
 import { logger } from '../logger';
+import { buildAskLine } from './ask-groups';
 import { insertCommentAttachments } from './asset-ownership';
 import {
 	ADMIN_HOLD_NOTICE_KINDS,
@@ -99,6 +100,12 @@ export interface CommentWakeReceipt {
 	 * too late for the run that caused it.
 	 */
 	strands_handoff: boolean;
+	/**
+	 * The one line the admin's inbox shows for this comment. Present when the
+	 * comment reached that inbox, so its author can judge the line as the admin
+	 * will read it.
+	 */
+	admin_sees?: string;
 }
 
 export interface FireCommentWakeupsParams {
@@ -381,6 +388,9 @@ export async function buildWakeReceiptForTask(
 	roster: string[],
 ): Promise<CommentWakeReceipt> {
 	const receipt = buildWakeReceipt(content, woke, roster);
+	if (receipt.woke.includes(ADMIN_MENTION_SLUG)) {
+		receipt.admin_sees = buildAskLine(typeof content === 'string' ? { text: content } : content);
+	}
 	if (receipt.woke.length > 0 || receipt.named_not_woken.length === 0) return receipt;
 	const r = await db
 		.query<{ status: string }>('SELECT status::text AS status FROM tasks WHERE id = $1', [taskId])
@@ -954,11 +964,26 @@ function broadcastAdminMentions(
 	wsManager: WebSocketManager | undefined,
 	teamId: string,
 	rows: AdminMentionRow[],
+	action: 'INSERT' | 'DELETE' = 'INSERT',
 ): void {
 	if (!wsManager) return;
 	for (const row of rows) {
-		broadcastRowChange(wsManager, wsRoom.team(teamId), 'admin_mentions', 'INSERT', row);
+		broadcastRowChange(wsManager, wsRoom.team(teamId), 'admin_mentions', action, row);
 	}
+}
+
+/** Take a comment out of every inbox that has not shown it yet. */
+export async function withdrawAdminMentions(
+	db: Db,
+	commentId: string,
+	teamId: string,
+	wsManager: WebSocketManager | undefined,
+): Promise<void> {
+	const withdrawn = await db.query<AdminMentionRow>(
+		'DELETE FROM admin_mentions WHERE comment_id = $1 AND read_at IS NULL RETURNING *',
+		[commentId],
+	);
+	broadcastAdminMentions(wsManager, teamId, withdrawn.rows, 'DELETE');
 }
 
 export interface PostAdminNoticeParams {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-	duplicateTitleKey,
+	isSameTopic,
 	lintTask,
 	TASK_TITLE_LINT_CHARS,
 	titleTaskReferences,
+	titleTopic,
 } from '../src/tasks/lint';
 
 const titleWarnings = (title: string) => lintTask({ title }).join(' ');
@@ -68,19 +69,29 @@ describe('titleTaskReferences', () => {
 	});
 });
 
-describe('duplicateTitleKey', () => {
+describe('titleTopic', () => {
+	function sameTopic(a: string, b: string): boolean {
+		const [first, second] = [titleTopic(a), titleTopic(b)];
+		return first !== null && second !== null && isSameTopic(first, second);
+	}
+
 	it('matches titles that differ in case, punctuation, references or a repeat word', () => {
-		const key = duplicateTitleKey('Fix the login page');
-		expect(duplicateTitleKey('Redo: fix login page (BE-12)')).toBe(key);
+		expect(sameTopic('Fix the login page', 'Redo: fix login page (BE-12)')).toBe(true);
 	});
 
 	it('keeps phases and different actions apart', () => {
-		expect(duplicateTitleKey('Phase 1: schema')).not.toBe(duplicateTitleKey('Phase 2: schema'));
-		expect(duplicateTitleKey('Build login')).not.toBe(duplicateTitleKey('Test login'));
+		expect(sameTopic('Phase 1: schema', 'Phase 2: schema')).toBe(false);
+		expect(sameTopic('Build login', 'Test login')).toBe(false);
 	});
 
-	it('has no key for a round, or for a title with nothing left', () => {
-		expect(duplicateTitleKey('Round 4: price sweep')).toBeNull();
-		expect(duplicateTitleKey('BE-12')).toBeNull();
+	it('keeps titles about different tasks apart, and matches two about the same one', () => {
+		expect(sameTopic('Test BE-1 deliverable', 'Test BE-2 deliverable')).toBe(false);
+		expect(sameTopic('Test BE-1 deliverable', 'Re-test: BE-1 deliverable')).toBe(false);
+		expect(sameTopic('Test BE-1 deliverable', 'Redo: test deliverable BE-1')).toBe(true);
+	});
+
+	it('has no topic for a round, or for a title with nothing left', () => {
+		expect(titleTopic('Round 4: price sweep')).toBeNull();
+		expect(titleTopic('BE-12')).toBeNull();
 	});
 });

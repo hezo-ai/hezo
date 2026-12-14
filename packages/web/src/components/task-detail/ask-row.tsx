@@ -18,6 +18,7 @@ export function AskRow({ ask, ready, scrollParent, markSeen, children }: AskRowP
 	useSeenOnView(rowRef, {
 		enabled: ready && !ask.seen,
 		root: scrollParent,
+		mentionIndex: ask.ask.mention_index,
 		onSeen: () => markSeen(ask.ask),
 	});
 

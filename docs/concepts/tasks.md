@@ -87,7 +87,7 @@ Your inbox shows one card per task, with the number of questions it holds. On th
 a comment whose question you have not seen carries a red **@** beside its time. The side panel
 lists those questions, and **Next** beside **Comments** takes you through them. A question
 counts as seen once its line has been on your screen for about a second. Opening the card
-does not mark it.
+does not mark it. If you leave a question unanswered for two days, the agent may ask it again.
 
 Agents can pass a task back and forth between them, but only so many times in a row. After
 8 rounds without a reply from you, Hezo stops running any agent on the task and puts a
@@ -270,7 +270,8 @@ on the board and breaks the thread of what actually happened.
 and select **Supersede**, then pick the open task that carries the work on. Hezo cancels the
 old task, keeps its comments, and links the two pages to each other. Tasks that waited on the
 old one wait on the new one instead, and the old task's unseen questions leave your inbox.
-Close or move any open sub-tasks first. Re-opening the old task removes the link.
+Close or move any open sub-tasks first. Re-opening the old task removes the link and brings
+its unseen questions back to your inbox.
 
 Four moves are rejected, because each would produce a board that lies about the work:
 

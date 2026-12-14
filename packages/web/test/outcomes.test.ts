@@ -47,3 +47,22 @@ test('a sub-task whose parent is not in flight stands on its own', () => {
 	const outcomes = groupIntoOutcomes([task('orphan', { parent_task_id: 'finished' })]);
 	expect(outcomes.map((o) => [o.root.id, o.open])).toEqual([['orphan', 1]]);
 });
+
+test('open tasks around the work in flight are counted, and place it under its top-level task', () => {
+	const outcomes = groupIntoOutcomes([
+		task('root'),
+		task('waiting', { parent_task_id: 'root', status: TaskStatus.Backlog }),
+		task('deep', { parent_task_id: 'waiting' }),
+		task('later', { parent_task_id: 'root', status: TaskStatus.Backlog }),
+	]);
+	expect(outcomes.map((o) => [o.root.id, o.open])).toEqual([['root', 4]]);
+});
+
+test('an outcome with nothing in flight is left out', () => {
+	expect(
+		groupIntoOutcomes([
+			task('idle', { status: TaskStatus.Backlog }),
+			task('idle-child', { parent_task_id: 'idle', status: TaskStatus.Backlog }),
+		]),
+	).toEqual([]);
+});

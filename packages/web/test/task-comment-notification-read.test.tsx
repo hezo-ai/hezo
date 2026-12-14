@@ -251,3 +251,93 @@ test('an ask seen elsewhere clears its marker and leaves the other one', async (
 	const rows = await findAllByTestId('ask-row');
 	expect(rows.map((r) => r.getAttribute('data-ask-seen'))).toEqual(['true', 'false']);
 });
+
+async function openAskingTask(text: string) {
+	let ctx!: { projectSlug: string; taskIdentifier: string; mentionId: string };
+	const app = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Demo' });
+			const task = await seedTask(ws, project, { title: 'One ask' });
+			const { mentionId } = await seedAgentAdminMention(ws, task, text);
+			ctx = { projectSlug: project.slug, taskIdentifier: task.identifier, mentionId };
+		},
+	});
+	const tab = hideTab();
+	await app.router.navigate({
+		to: '/projects/$projectId/tasks/$taskId',
+		params: { projectId: ctx.projectSlug, taskId: ctx.taskIdentifier.toLowerCase() },
+	});
+	await app.findByTestId('ask-marker', undefined, { timeout: 10_000 });
+	return { ...app, ...ctx, tab };
+}
+
+test('a question inside the technical details opens them, and is not marked while they are closed', async () => {
+	const { findByTestId, user, mentionId, tab } = await openAskingTask(
+		'The research is filed.\n\n## Technical details\n\n@admin please pick the red or the blue logo.',
+	);
+	const toggle = await findByTestId('technical-details-toggle', undefined, { timeout: 10_000 });
+	expect(toggle.getAttribute('aria-expanded')).toBe('true');
+	expect((await findByTestId('technical-details')).textContent).toContain('red or the blue logo');
+	expect((await findByTestId('task-asks-item')).textContent).toContain('Pick the red or the blue');
+
+	await user.click(toggle);
+	tab.mockRestore();
+	fireEvent(document, new Event('visibilitychange'));
+	await new Promise((resolve) => setTimeout(resolve, 2_000));
+	expect(await readAtFor(mentionId)).toBeNull();
+
+	await user.click(toggle);
+	await waitFor(async () => expect(await readAtFor(mentionId)).not.toBeNull(), { timeout: 10_000 });
+});
+
+test('a failed "seen" does not ask the server again at once', async () => {
+	const { mentionId, tab } = await openAskingTask('@admin which plan?');
+	const realFetch = globalThis.fetch;
+	let attempts = 0;
+	vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+		const url = input instanceof Request ? input.url : String(input);
+		if (!url.includes(`/inbox/mentions/${mentionId}/read`)) return realFetch(input, init);
+		attempts += 1;
+		return Promise.resolve(new Response('{}', { status: 500 }));
+	});
+	tab.mockRestore();
+	fireEvent(document, new Event('visibilitychange'));
+	await waitFor(() => expect(attempts).toBe(1), { timeout: 10_000 });
+	await new Promise((resolve) => setTimeout(resolve, 3_000));
+	expect(attempts).toBe(1);
+});
+
+test('a notice that asks the admin stays out of the folded events', async () => {
+	let ctx!: { projectSlug: string; taskIdentifier: string };
+	const { findByTestId, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			const project = await seedProject(ws, { name: 'Demo' });
+			const task = await seedTask(ws, project, { title: 'A stuck handoff' });
+			const { commentId } = await seedAgentAdminMention(ws, task, 'placeholder');
+			await getTestContext().db.query(
+				`UPDATE task_comments SET content_type = 'system', author_member_id = NULL,
+				        content = $2::jsonb WHERE id = $1`,
+				[
+					commentId,
+					JSON.stringify({
+						kind: 'handoff_limit',
+						agents: ['captain', 'architect'],
+						text: 'Two agents handed this task back and forth.',
+					}),
+				],
+			);
+			ctx = { projectSlug: project.slug, taskIdentifier: task.identifier };
+		},
+	});
+	hideTab();
+	await router.navigate({
+		to: '/projects/$projectId/tasks/$taskId',
+		params: { projectId: ctx.projectSlug, taskId: ctx.taskIdentifier.toLowerCase() },
+	});
+	const marker = await findByTestId('ask-marker', undefined, { timeout: 10_000 });
+	expect(marker.closest('[data-testid="ask-row"]')?.textContent).toContain('ago');
+});

@@ -251,12 +251,19 @@ export function CommentsSection({
 		task.last_run_status === HeartbeatRunStatus.TimedOut ||
 		(task.last_run_status === HeartbeatRunStatus.Cancelled &&
 			runCancelOffersRetry(task.last_run_cancel_reason));
+	// Every ask met this visit, seen ones too: folding a notice away the moment it
+	// is read would take it from under the reader.
+	const askingRowIds = useMemo(
+		() => new Set(askMarkers.asks.map((a) => a.ask.comment_id)),
+		[askMarkers.asks],
+	);
 	const foldCtx = useMemo<ThreadFoldContext>(
 		() => ({
 			activeRunId: task.active_run?.id ?? null,
 			retryableRunId: lastRunFailed ? retryableRunId : null,
+			askingRowIds,
 		}),
-		[task.active_run?.id, lastRunFailed, retryableRunId],
+		[task.active_run?.id, lastRunFailed, retryableRunId, askingRowIds],
 	);
 	const items = useMemo(
 		() => buildThreadItems(comments ?? [], view, foldCtx),
@@ -491,6 +498,17 @@ export function CommentsSection({
 		);
 		if (landed >= 0) lastJumpedAskRef.current = landed;
 	}, [highlightedCommentId, askMarkers.asks]);
+	// "Next" goes away with the last ask. Keyboard focus that was on it moves to the
+	// heading beside it rather than being lost.
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const nextHadFocusRef = useRef(false);
+	const asksLeft = askMarkers.unseen.length;
+	useLayoutEffect(() => {
+		if (asksLeft > 0 || !nextHadFocusRef.current) return;
+		nextHadFocusRef.current = false;
+		headingRef.current?.focus({ preventScroll: true });
+	}, [asksLeft]);
+
 	const jumpToNextAsk = (e: React.MouseEvent) => {
 		const { asks, unseen } = askMarkers;
 		const next = asks.find((a, i) => i > lastJumpedAskRef.current && !a.seen) ?? unseen[0];
@@ -533,7 +551,13 @@ export function CommentsSection({
 						: ''
 				}`}
 			>
-				<h3 className="shrink-0 text-[13px] text-text-1 font-medium">Comments</h3>
+				<h3
+					ref={headingRef}
+					tabIndex={-1}
+					className="shrink-0 text-[13px] text-text-1 font-medium outline-none"
+				>
+					Comments
+				</h3>
 				<span
 					className="shrink-0 bg-surface-2 px-[7px] py-px rounded-full text-[11px] text-text-2"
 					data-testid="thread-comment-count"
@@ -548,14 +572,26 @@ export function CommentsSection({
 						{`+ ${plural('thread.group.events', foldedCount)}`}
 					</span>
 				)}
-				{askMarkers.unseen.length > 0 && (
+				{askMarkers.asks.length > 0 && (
+					<span className="sr-only" role="status">
+						{plural('ask.count', asksLeft)}
+					</span>
+				)}
+				{asksLeft > 0 && (
 					<button
 						type="button"
 						onClick={jumpToNextAsk}
+						onFocus={() => {
+							nextHadFocusRef.current = true;
+						}}
+						onBlur={(e) => {
+							// Taken off the page it blurs too; only a move elsewhere counts.
+							if (e.relatedTarget) nextHadFocusRef.current = false;
+						}}
 						data-testid="ask-next"
 						className="ml-1.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-medium text-accent-soft-fg hover:underline"
 					>
-						<span className="tabular-nums">{plural('ask.count', askMarkers.unseen.length)}</span>
+						<span className="tabular-nums">{plural('ask.count', asksLeft)}</span>
 						<span aria-hidden="true">·</span>
 						{t('tasks.asks.next')}
 						<ArrowRight className="h-3 w-3" aria-hidden="true" />

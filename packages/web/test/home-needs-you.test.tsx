@@ -166,6 +166,24 @@ test('a project with pending needs-you items ranks as Active and the card shows 
 	expect(card.textContent).toContain('2 need you');
 });
 
+test('an approval that names no project counts on the card of the project it waits in', async () => {
+	const { findByTestId, router } = await renderApp({
+		initialPath: '/',
+		seed: async () => {
+			const ws = await seedWorkspace();
+			await seedProject(ws, { name: 'Skill Proposal Home' });
+			await getTestContext().db.query(
+				`INSERT INTO approvals (team_id, type, status, payload)
+				 VALUES ($1, 'skill_proposal', 'pending', '{"name": "Launch checklist"}')`,
+				[ws.team.id],
+			);
+		},
+	});
+	await router.navigate({ to: '/home' });
+	const card = await findByTestId('home-active-card', undefined, { timeout: 20_000 });
+	expect(card.textContent).toContain('1 need you');
+});
+
 test('an idle project with a stopped container is an Other-projects row, not a paused one', async () => {
 	const ref = { name: '' };
 	const { findByTestId, router } = await renderApp({

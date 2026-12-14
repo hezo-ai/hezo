@@ -346,10 +346,12 @@ project or open sub-tasks, then in one transaction cancels the task, sets
 `tasks.superseded_by_task_id`, archives its unseen `admin_mentions` (`archiveTaskMentions`), and
 **moves every open task that waits on it to the replacement**: a plain cancel would release them
 before the work that replaces it is done. A task the replacement itself needs finished first,
-through any chain of blockers and sub-tasks, is released instead of deadlocked, and the
-`superseded_by` comment names it. The replacement gets a `supersedes` comment and no wakeup. The
+through any chain of open blockers and sub-tasks, is released instead of deadlocked, and the
+`superseded_by` comment names it. Each refusal a person can act on has its own code
+(`TASK_CLOSED`, `REPLACEMENT_CLOSED`, `OPEN_SUB_TASKS`), which the dialog translates. The replacement gets a `supersedes` comment and no wakeup. The
 link belongs to a cancelled task only: `supersededLinkSets` clears it on any other status write, so
-re-opening a task drops it. What follows a person's status change (automations, run termination,
+re-opening a task drops it, and `restoreTaskMentions` puts its archived unseen asks back in the inbox.
+What follows a person's status change (automations, run termination,
 Coach retirement) is `runTaskStatusEffects` (`services/task-status-effects.ts`), shared with the
 REST PATCH.
 
@@ -407,8 +409,9 @@ The dashboard reads as four bands - the metric strip, what needs the admin (full
 heartbeat history (`components/dashboard/`). Every metric tile is a `Link` to the
 page that owns its number (inbox, agents, tasks, goals, budget); HQ drops the goals and spend tiles,
 which are also the two pages HQ's sidebar hides, so no tile points at a page a project lacks. **Work in flight lists outcomes, not tasks**: `groupIntoOutcomes` (`lib/outcomes.ts`) nests the
-in-progress and blocked tasks under their topmost listed task, and each outcome carries its own open,
-blocked and unseen-ask counts. A task whose parent is not in the list names that parent and claims
+open tasks under their topmost listed task, keeps the outcomes with a task in progress or blocked,
+and gives each its own open, blocked and unseen-ask counts. In-flight and open tasks are two reads, so a
+long backlog cannot crowd out work in flight. A task whose parent is not in the list names that parent and claims
 nothing about its status, because the parent may only be in the backlog. Its two capped lists are sized
 against each other by `DASHBOARD_OUTCOME_LIMIT` (6) and `DASHBOARD_GOAL_SLOTS` (4) in `@hezo/shared`, so
 the columns bottom out level; the goals card ranks by `sortGoalsByTriage` (worst health first) since
@@ -5619,11 +5622,16 @@ composer, which has always shown human authors a live "Wake:" preview. `SHARED_I
 agents to check it after any comment that hands work over.
 
 **An active `@admin` raises an inbox row only when it asks for something.** `findAdminAsk`
-(`lib/mentions.ts`) judges each mention by what surrounds it, and skips two shapes: the object of a
-negated act of contacting ("did not re-ping @admin") in a sentence that asks nothing else, and a
-mention named as a noun ("the @admin mention in TASK-7"). Only verbs of contacting count, so "cannot
-ship without @admin approval" still asks. One live ask in a comment is enough. A skipped `@admin` is listed under
-`named_not_woken` with a warning, so an agent that did mean to ask can see it and ask again.
+(`lib/mentions.ts`) judges each mention by what surrounds it, and skips two shapes: the object of an
+act of contacting that is only reported ("did not re-ping @admin"), and a mention named as a noun ("the
+@admin mention in TASK-7"). Only verbs of contacting count, so "cannot ship without @admin approval"
+still asks, and a sentence that could be read either way asks. One live ask in a comment is enough. A
+line that only copies the admin in ("cc @admin") raises a row, but is never shown as the question while
+the comment holds a real one. Removing the ask with `update_comment` withdraws its unseen rows
+(`withdrawAdminMentions`), and a final message whose `@admin` is skipped leaves a note in the run log. A skipped `@admin` is listed under
+`named_not_woken` with a warning, so an agent that did mean to ask can see it and ask again. A
+comment that does reach the inbox returns the line shown there as `wake.admin_sees`, with a warning when
+that line is too short to say what to do and to what (`isUnclearAskLine`).
 
 **Comment-write mention advisories.** Upstream of the net, `create_comment` / `update_comment`
 run a set of best-effort, non-blocking checks over the posted markdown and return their findings
@@ -5655,8 +5663,10 @@ writes, and through `withReferenceWarnings` (together with the backticked-entity
 the same `warning` field when an agent writes a task that is hard to pick up. The text rules are
 `lintTask` (`@hezo/shared`, `tasks/lint.ts`): no description, a title too long to scan, or one that
 names an action and nothing it acts on. The rules that need the board are in
-`services/task-lint.ts`: a title naming a task that really exists, a title already open beside it, and
-a sub-task that waits on a task above it, which can never start. `add_task_blocker` reports that last
+`services/task-lint.ts`: a title naming a task that really exists, a matching title already open beside it
+(`isSameTopic`; titles naming different tasks are different work, and of two in one batch only the later
+is flagged), and a sub-task that waits on a task above it, which can never start, checked for the
+sub-tasks of a moved task too. `add_task_blocker` reports that last
 one to any caller. An update is judged only on the fields it changed. Nothing here refuses a write.
 
 `detectPassiveTeammateAsks` gates its forms differently, because they differ in
@@ -7171,26 +7181,31 @@ a pool member the pool has given up on - reaches every project page through
 
 **The inbox shows one card per task.** `listAskGroups` (`services/ask-groups.ts`) groups and counts
 `admin_mentions` in SQL, so a card's counts hold however many asks its task carries, and it serves
-both `GET .../inbox/ask-groups?archived=` and `GET .../inbox/needs-you`. A group counts every ask in
+both `GET .../inbox/ask-groups?archived=` and `GET .../inbox/needs-you`, newest first by the ask each
+card shows. A group counts every ask in
 its view (`unread_count`, `total_count`) and carries one whole ask: the newest unseen one, or the
 newest of all once everything is seen. A card opens the oldest unseen ask. The cards and a task's
 asks both page with a keyset cursor, and the dashboard reads them to the end, because it searches,
 sorts and numbers them itself. `buildAskLine` shows the
-sentence that asks, and falls back to the start of the summary. `/inbox/count`, the badge, counts
+sentence that asks, looking in the summary and then in the technical details, and falls back to the
+start of the summary. `/inbox/count`, the badge, counts
 cards (tasks with an unseen ask, plus pending approvals), not asks.
 
 `needs-you` returns the ask groups and pending approvals, both capped, and the true `card_count`,
 `task_count` and `ask_count`. That set is deliberately **the project inbox's unread set, exactly**:
 the widget is headed by an "Open inbox" link, so it may not carry a card the inbox cannot render, and
 viewing an ask drops it from the dashboard while the inbox keeps it under Read. The global home's
-"Needs you" section and the task list's banner read the same groups, for the same reason.
+"Needs you" section reads the same groups, and the task list's banner reads `/inbox/count`, which counts
+the same cards.
 `test/inbox-parity.test.ts` and
 `packages/web/test/dashboard-inbox-parity.test.tsx` hold both dashboards to their inboxes.
 
-**Seen means the question was on screen.** The task thread marks an ask read when the line holding the
-active `@admin` link (`data-admin-ask`) has been at least half visible for a moment in a visible tab
-(`hooks/use-seen-on-view.ts`); a comment with no such line, such as a credential request, is judged
-whole. Opening a card, or a fast scroll past the comment, marks nothing. This observer is separate
+**Seen means the question was on screen.** The task thread marks an ask read when the active `@admin`
+that asks (`data-admin-ask`, picked by the ask's `mention_index`) has been at least half visible for a
+moment in a visible tab (`hooks/use-seen-on-view.ts`). A comment that asks without a mention, such as a
+credential request, is judged whole. Technical details that hold an unseen ask start open, and an ask
+in details the reader has closed stays unseen. A notice that asks is never folded into the events
+(`askingRowIds`). When a mark fails, the next try waits longer each time. Opening a card, or a fast scroll past the comment, marks nothing. This observer is separate
 from the one that loads comment bodies. `GET .../tasks/:taskId/asks` lists the task's unseen asks,
 oldest first. `useTaskAskMarkers` holds that order for the visit, so "Next" neither skips nor repeats as
 asks are viewed. The comment's header carries an `@` marker while its ask is unseen, the same height as
