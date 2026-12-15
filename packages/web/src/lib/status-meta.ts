@@ -6,6 +6,7 @@ import {
 	TaskPriority,
 	TaskStatus,
 } from '@hezo/shared';
+import type { Tone } from '@hezo/ui';
 import type { BadgeColor } from '../components/ui/badge';
 
 /**
@@ -25,7 +26,7 @@ export interface BadgeMeta {
 	label: string;
 }
 
-const TASK_STATUS_COLORS: Record<TaskStatus, BadgeColor> = {
+const TASK_STATUS_COLORS: Record<TaskStatus, Tone> = {
 	[TaskStatus.Backlog]: 'neutral',
 	[TaskStatus.InProgress]: 'warning',
 	[TaskStatus.Blocked]: 'danger',
@@ -33,8 +34,8 @@ const TASK_STATUS_COLORS: Record<TaskStatus, BadgeColor> = {
 	[TaskStatus.Cancelled]: 'neutral',
 };
 
-/** Badge color for a task status, defaulting to neutral for unknown values. */
-export function taskStatusColor(status: string): BadgeColor {
+/** Tone for a task status, defaulting to neutral for unknown values. */
+export function taskStatusColor(status: string): Tone {
 	return TASK_STATUS_COLORS[status as TaskStatus] ?? 'neutral';
 }
 
