@@ -10,6 +10,9 @@ import {
 	waitForPageLoad,
 } from './helpers';
 
+// Touch input: a tap on the dot must show its status, which a hover cannot test.
+test.use({ hasTouch: true });
+
 test.describe('Task list status column - mobile (390px)', () => {
 	test('a phone shows a status dot, not the pill, and the title gets the width', async ({
 		page,
@@ -69,6 +72,15 @@ test.describe('Task list status column - mobile (390px)', () => {
 		expect(titleBox).not.toBeNull();
 		expect(statusBox!.width).toBeLessThan(80);
 		expect(titleBox!.width).toBeGreaterThan(200);
+
+		// A tap shows the status name and keeps the row from opening the task.
+		const listUrl = page.url();
+		await dot.tap();
+		await expect(page.getByRole('tooltip')).toHaveText('In Progress');
+		expect(page.url()).toBe(listUrl);
+		// A second tap hides it again.
+		await dot.tap();
+		await expect(page.getByRole('tooltip')).toHaveCount(0);
 
 		// From `md` up the pill comes back and the dot goes.
 		await page.setViewportSize({ width: 1280, height: 844 });
