@@ -154,7 +154,7 @@
 			"slug": "investment",
 			"name": "Investment Portfolio",
 			"description": "Research-grade stock research and tracking - analysts, verifiers, and a monitor that keeps a living document on every stock you care about up to date",
-			"summary": "The Investment Portfolio template provisions a research team that tracks stocks and produces research-grade analysis (never financial advice). A Captain runs onboarding - the stocks and categories to watch, the investor's objective, risk appetite, and horizon - and suggests goals for the admin to approve. Work flows through three quality gates the Captain enforces: the Market Researcher screens on a standing cadence and hands ranked candidates to the Captain for triage; the Equity Analyst runs structured deep-dives (a 13-section per-stock research document with valuation scenarios and pre-submission checks) that must pass the Risk Verifier's adversarial review before reaching the admin; and the Report Writer's portfolio reviews and per-stock summary reports pass through the Captain. The Catalyst Monitor sweeps filings, news, and the trade press daily as the team's earliest detection point for material events and stale data. Portfolio membership changes only on the admin's explicit instruction - research status never implies a holding.",
+			"summary": "The Investment Portfolio template provisions a research team that tracks stocks and produces research-grade analysis (never financial advice). A Captain runs onboarding - the stocks and categories to watch, the investor's objective, risk appetite, and horizon, and how the team should work: how closely work is checked, deep-dives or short briefs, whether to search for new stocks, how often to report, and whether alerts arrive at once - and suggests goals for the admin to approve. Work flows through three quality gates the Captain enforces as the admin chose: the Market Researcher screens for candidates and hands them to the Captain for triage; the Equity Analyst runs structured deep-dives (a 13-section per-stock research document with valuation scenarios and pre-submission checks) or shorter briefs, checked by the Risk Verifier's adversarial review; and the Report Writer's portfolio reviews and per-stock summary reports pass through the Captain. The Catalyst Monitor sweeps filings, news, and the trade press daily as the team's earliest detection point for material events and stale data. Portfolio membership changes only on the admin's explicit instruction - research status never implies a holding.",
 			"keywords": [
 				"stock",
 				"stocks",
@@ -217,9 +217,9 @@
 				"insider activity",
 				"price target"
 			],
-			"version": 32,
+			"version": 33,
 			"roster_count": 6,
-			"latest_notes": "The Captain now names the stock or sector in the title of a task that covers one, so two research tasks can be told apart on the board. Standing tasks, team contexts and prompts still leave tickers out."
+			"latest_notes": "Onboarding now asks how the team should work: how closely work is checked (full, verifier only or none), full deep-dives or short briefs, whether to search for new stocks and how often, how often to report, and whether material events reach you at once or in the next review. The Captain records the answers in the Custom Prompt and every role follows them. A project with no recorded answers is asked once and works to the defaults until you reply: full checks, full deep-dives, a weekly search for new stocks, a monthly review, and alerts at once."
 		}
 	]
 }

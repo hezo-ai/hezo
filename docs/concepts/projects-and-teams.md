@@ -272,25 +272,40 @@ A research team that tracks stocks and produces research-grade analysis (**not f
 advice**). Its Captain onboards you first - which stocks and categories to watch, your
 objective and risk appetite, and your time horizon - and suggests goals for you to approve.
 It maintains a structured research folder per stock (a living deep-dive document with full
-revision history, plus the filings behind it), monitors filings and news day to day, and
-runs every analysis through a verification gate before it reaches you.
+revision history, plus the filings behind it) and monitors filings and news day to day.
+
+The Captain also asks how the team should work, and records your answers in the project's
+[Custom Prompt](/docs/concepts/documents-and-memory#custom-prompt), where every agent reads them:
+
+| Setting | Choices | Default |
+|---|---|---|
+| **Checks** | **Full**: the Risk Verifier checks every analysis, and the Captain reviews every report. **Verifier only**: reports reach you without the Captain's review. **None**: work reaches you straight away, marked as not verified. | Full |
+| **Depth** | A full deep-dive per stock, or a short brief that covers the thesis, financials, dilution, catalysts, valuation, risks and sources. You can name stocks that take the other depth. | Deep-dive |
+| **New ideas** | The Market Researcher searches for new stocks on a cadence you set, or the team covers only what you named. | On, weekly |
+| **Reports** | How often you get the portfolio and watchlist review: weekly, monthly or quarterly. | Monthly |
+| **Alerts** | Material events reach you at once, or in the next review. | At once |
+
+Tell the Captain to change any of these at any time. A project created before the Captain
+asked these questions is asked once, and works to the defaults until you reply. No setting
+turns the research into advice or removes the source and freshness checks inside the work.
 
 - [Captain](https://github.com/hezo-ai/hezo/blob/main/agents/investment/captain.md) -
-  runs onboarding, sets the research agenda and watchlist, triages candidates, reviews
-  reports, and tracks goals.
+  runs onboarding, records how the team works, sets the research agenda and watchlist,
+  triages candidates, reviews reports, and tracks goals.
 - [Market Researcher](https://github.com/hezo-ai/hezo/blob/main/agents/investment/market-researcher.md) -
-  screens the market on a standing cadence and hands ranked candidates to the Captain.
+  screens the market for new stocks if you ask for it and hands ranked candidates to the
+  Captain.
 - [Equity Analyst](https://github.com/hezo-ai/hezo/blob/main/agents/investment/equity-analyst.md) -
-  runs structured fundamental deep-dives and owns each stock's research folder.
+  runs structured fundamental deep-dives or briefs and owns each stock's research folder.
 - [Catalyst Monitor](https://github.com/hezo-ai/hezo/blob/main/agents/investment/catalyst-monitor.md) -
-  sweeps regulatory filings, news, and the industry trade press daily and notifies you of
-  anything material.
+  sweeps regulatory filings, news, and the industry trade press daily and tells you of
+  anything material, at once or in the next review.
 - [Risk Verifier](https://github.com/hezo-ai/hezo/blob/main/agents/investment/risk-verifier.md) -
   the verification gate: checks freshness first, then challenges every thesis and verifies
-  claims and citations.
+  claims and citations, unless you turn checks off.
 - [Report Writer](https://github.com/hezo-ai/hezo/blob/main/agents/investment/report-writer.md) -
   produces the periodic portfolio reviews and per-stock summary reports, reviewed by the
-  Captain before they reach you.
+  Captain before they reach you while checks are full.
 
 ## The project plan document
 

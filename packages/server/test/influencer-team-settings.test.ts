@@ -1,39 +1,17 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { shippedTeamPrompts } from './helpers/shipped-team-prompts';
 
 /**
  * The Social Media Marketing team works to three settings the admin picks at onboarding -
  * Publishing, Checks and Competitive research - recorded in the Custom Prompt. Every role
  * reads them, so a role that loses the settings block, or keeps a hard-coded "every piece
  * is checked" rule, goes on enforcing a check the admin turned off.
- *
- * Reads the shipped team file, where partials are already baked in, because that is the
- * prompt a provisioned project receives.
  */
-interface ShippedRole {
-	slug: string;
-	system_prompt: string;
-}
-interface ShippedTeam {
-	captain: { system_prompt: string };
-	roster: ShippedRole[];
-}
-
-function shippedTeam(): ShippedTeam {
-	const dir = process.env.HEZO_MARKETPLACE_DIR;
-	if (!dir) throw new Error('HEZO_MARKETPLACE_DIR must be set in tests');
-	return JSON.parse(readFileSync(join(dir, 'teams', 'influencer.json'), 'utf8')) as ShippedTeam;
-}
-
 const SETTINGS = ['**Publishing**', '**Checks**', '**Competitive research**'];
 
 describe('Social Media Marketing team settings', () => {
-	const team = shippedTeam();
-	const prompts = [
-		{ slug: 'captain', system_prompt: team.captain.system_prompt },
-		...team.roster.map((r) => ({ slug: r.slug, system_prompt: r.system_prompt })),
-	];
+	const byRole = shippedTeamPrompts('influencer');
+	const prompts = Object.entries(byRole).map(([slug, system_prompt]) => ({ slug, system_prompt }));
 
 	it('gives every role the settings table with each setting and its default', () => {
 		for (const { slug, system_prompt } of prompts) {
@@ -48,7 +26,7 @@ describe('Social Media Marketing team settings', () => {
 	});
 
 	it('has the Captain ask the three settings at onboarding and record them in the Custom Prompt', () => {
-		const captain = team.captain.system_prompt;
+		const captain = byRole.captain;
 		const onboarding = captain.slice(
 			captain.indexOf('1. **Ask the admin'),
 			captain.indexOf('2. **Suggest goals.**'),
@@ -66,7 +44,6 @@ describe('Social Media Marketing team settings', () => {
 			expect(system_prompt, slug).not.toContain('Content does not skip you');
 			expect(system_prompt, slug).not.toContain('content-approval policy');
 		}
-		const byRole = Object.fromEntries(prompts.map((p) => [p.slug, p.system_prompt]));
 		expect(byRole['content-editor']).toContain(
 			'Content skips you only while **Checks** is `none`.',
 		);
