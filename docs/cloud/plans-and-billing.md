@@ -102,7 +102,12 @@ Runs in flight go back to the queue and start again once there are hours.
   the change takes effect, the Base AI model shows up in
   **Settings > AI providers**. Your own provider stays the default, so your
   agents keep running on it until you make the Base AI model the default there.
-  A plan with AI included cannot move to one with your own AI.
+- **You can move from a plan with AI included to one with your own AI.** If the
+  new plan is the same size or bigger, the move happens straight away and the
+  Base AI model turns off, so connect your own provider first. You get the
+  unused part of the period back as credit on your next invoice, less what the
+  Base AI model cost in that period. A move to a smaller plan waits until the
+  end of the period you have paid for.
 - **Your first plan can be either kind**, whichever kind of trial you started.
 
 Annual is billed once a year and works out cheaper per month.
