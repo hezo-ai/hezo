@@ -237,23 +237,34 @@ assuming, and can suggest project goals for you to approve.
 A content team that grows a creator's social reach. Its Captain onboards you first -
 asking which accounts to work on (connect them on the project's Connections page), your
 persona and brand, and your goals for the next 3, 6, and 12 months - and suggests goals for
-you to approve. **By default no content is published until you approve it** (you can turn
-that off in the team's preferences).
+you to approve.
+
+The Captain also asks how the team should work, and records your answers in the project's
+[Custom Prompt](/docs/concepts/documents-and-memory#custom-prompt), where every agent reads them:
+
+| Setting | Choices | Default |
+|---|---|---|
+| **Publishing** | The team publishes through your connected accounts, or it hands you ready-to-post content with posting instructions and you post it. | The team publishes |
+| **Checks** | **Full**: the Content Editor checks every piece, then you approve it. **Editor only**: the Content Editor checks every piece, with no approval from you. **None**: the team works straight from the plan, with no extra checks. | Full |
+| **Competitive research** | The Trend Researcher studies the competitors you name, or it tracks trends only. | On |
+
+Tell the Captain to change any of these at any time. A project created before the Captain
+asked these questions is asked once, and works to the defaults until you reply.
 
 - [Captain](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/captain.md) -
-  runs onboarding, sets the content strategy, and owns the content-approval policy.
+  runs onboarding, sets the content strategy, and records how the team works.
 - [Brand Strategist](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/brand-strategist.md) -
   learns your brand and voice, owns the content pillars and the content calendar.
 - [Trend Researcher](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/trend-researcher.md) -
-  tracks trends and competing creators and feeds ideas to the strategy.
+  tracks trends, studies competing creators if you ask for it, and feeds ideas to the strategy.
 - [Content Writer](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/content-writer.md) -
   drafts posts, scripts, threads, and captions in your voice.
 - [Media Producer](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/media-producer.md) -
   generates images, video, and audio via connected media providers.
 - [Content Editor](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/content-editor.md) -
-  the verification gate: proofreads, fact-checks, and reviews voice and brand safety.
+  the verification gate: proofreads, fact-checks, and reviews voice and brand safety, unless you turn checks off.
 - [Distribution Manager](https://github.com/hezo-ai/hezo/blob/main/agents/influencer/distribution-manager.md) -
-  publishes approved content, cross-posts, and runs the engagement/analytics loop.
+  publishes content or writes your posting instructions, cross-posts, and runs the engagement/analytics loop.
 
 ### Investment Portfolio team
 
