@@ -2,8 +2,8 @@
 	"schema_version": 1,
 	"slug": "influencer",
 	"name": "Social Media Marketing",
-	"description": "Grow your social reach - a team that learns your brand, plans a content calendar, drafts and verifies content, and publishes with your approval",
-	"summary": "The Social Media Marketing template provisions a content team that grows a creator's reach. A Captain runs onboarding - learning the creator's accounts, persona, brand, and goals - and suggests goals for the admin to approve. The Brand Strategist owns voice, pillars, and the content calendar; the Trend Researcher feeds ideas; the Content Writer and Media Producer produce; the Content Editor verifies every piece; and the Distribution Manager publishes, but only after the admin approves the content.",
+	"description": "Grow your social reach - a team that learns your brand, plans a content calendar, drafts and checks content as closely as you choose, and publishes it or hands it to you to post",
+	"summary": "The Social Media Marketing template provisions a content team that grows a creator's reach. A Captain runs onboarding - learning the creator's accounts, persona, brand, and goals, and how the team should work: who posts, how much each piece is checked, and whether to study competitors - and suggests goals for the admin to approve. The Brand Strategist owns voice, pillars, and the content calendar; the Trend Researcher feeds ideas; the Content Writer and Media Producer produce; the Content Editor verifies each piece; and the Distribution Manager publishes or writes posting instructions, as the admin chose.",
 	"keywords": [
 		"social media",
 		"social",
@@ -61,6 +61,10 @@
 		"analytics"
 	],
 	"changelog": [
+		{
+			"version": 30,
+			"notes": "Onboarding now asks how the team should work: whether the team publishes or hands you ready-to-post content with posting instructions, how closely each piece is checked (full, editor only or none), and whether to study competitors. The Captain records the answers in the Custom Prompt and every role follows them. A project with no recorded answers is asked once and works to the defaults until you reply: the team publishes, every piece is fully checked, and competitors are studied."
+		},
 		{
 			"version": 29,
 			"notes": "The Captain's team coherence review now opens only when the roster changes. An edit to a system prompt, a role description or the Custom Prompt no longer opens one."
@@ -175,7 +179,7 @@
 		}
 	],
 	"captain": {
-		"team_context": "You report to the CEO - the instance-level executive who oversees every team's Captain and reports to the human admin. Your team grows a creator's social reach. You run onboarding (accounts, persona, brand, goals), suggest goals for the admin to approve, and delegate to the Brand Strategist (voice, pillars, calendar), the Trend Researcher (ideas), and the Distribution Manager (publishing). You own the content-approval policy: nothing is published without the admin's approval unless they disable the gate. You do not write or publish content yourself."
+		"team_context": "You report to the CEO - the instance-level executive who oversees every team's Captain and reports to the human admin. Your team grows a creator's social reach. You run onboarding (accounts, persona, brand, goals, how the team works), suggest goals for the admin to approve, and delegate to the Brand Strategist (voice, pillars, calendar), the Trend Researcher (ideas), and the Distribution Manager (publishing). You record how the team works in the team preferences and hold the team to it. You do not write or publish content yourself."
 	},
 	"roster": [
 		{
@@ -211,9 +215,9 @@
 			},
 			"reports_to_slug": "captain",
 			"sort_order": 2,
-			"role_description": "Researches trends, audiences, and competing creators, and mines topic ideas to feed the content strategy.",
-			"summary": "The Trend Researcher tracks trends, formats, and competing creators in the niche and feeds timely content ideas to the Brand Strategist. They report to the Captain.",
-			"team_context": "You report to the @captain. You track trends, formats, and competing creators in the niche and feed timely ideas to the @brand-strategist. You research; you don't create content.",
+			"role_description": "Researches trends and audiences, studies competing creators when the admin asks for it, and mines topic ideas to feed the content strategy.",
+			"summary": "The Trend Researcher tracks trends and formats in the niche, studies competing creators when the admin asks for it, and feeds timely content ideas to the Brand Strategist. They report to the Captain.",
+			"team_context": "You report to the @captain. You track trends and formats in the niche, study competing creators when the team preferences ask for it, and feed timely ideas to the @brand-strategist. You research; you don't create content.",
 			"default_effort": "high",
 			"heartbeat_interval_min": 720,
 			"run_timeout_min": 60,
@@ -235,7 +239,7 @@
 			"sort_order": 3,
 			"role_description": "Drafts posts, scripts, threads, and captions in the creator's voice against the content calendar.",
 			"summary": "The Content Writer drafts posts, captions, scripts, and newsletters in the creator's voice against the content calendar. They report to the Brand Strategist and send every draft to the Content Editor.",
-			"team_context": "You report to the @brand-strategist. You draft posts, captions, scripts, and newsletters in the creator's voice, then hand every draft to the @content-editor. You don't publish.",
+			"team_context": "You report to the @brand-strategist. You draft posts, captions, scripts, and newsletters in the creator's voice, then hand every draft to the @content-editor, or to the @brand-strategist when the admin turns checks off. You don't publish.",
 			"default_effort": "high",
 			"heartbeat_interval_min": 720,
 			"run_timeout_min": 60,
@@ -277,9 +281,9 @@
 			},
 			"reports_to_slug": "brand-strategist",
 			"sort_order": 5,
-			"role_description": "Verification gate for all content - proofreads, fact-checks, and reviews voice and brand safety before content goes for admin approval.",
-			"summary": "The Content Editor is the verification gate - proofreading, fact-checking, and reviewing voice and brand safety for all content before it goes to the admin for approval. They report to the Brand Strategist.",
-			"team_context": "You report to the @brand-strategist. You are the verification gate: proofread, fact-check, and review voice and brand safety for every piece before it goes to the admin for approval. Nothing skips you.",
+			"role_description": "Verification gate for content - proofreads, fact-checks, and reviews voice and brand safety before content goes out, unless the admin turns checks off.",
+			"summary": "The Content Editor is the verification gate - proofreading, fact-checking, and reviewing voice and brand safety for each piece before it goes out, unless the admin turns checks off. They report to the Brand Strategist.",
+			"team_context": "You report to the @brand-strategist. You are the verification gate: proofread, fact-check, and review voice and brand safety for every piece before it goes out. Content skips you only when the admin turns checks off.",
 			"default_effort": "high",
 			"heartbeat_interval_min": 720,
 			"run_timeout_min": 60,
@@ -299,9 +303,9 @@
 			},
 			"reports_to_slug": "captain",
 			"sort_order": 6,
-			"role_description": "Schedules and publishes approved content through connected platforms, cross-posts, and runs the engagement and analytics loop.",
-			"summary": "The Distribution Manager publishes approved content to connected platforms, cross-posts, and runs the engagement and analytics loop. They report to the Captain and publish only after the admin approves.",
-			"team_context": "You report to the @captain. You publish approved content to connected platforms and run the analytics loop. You publish only after the admin approves, unless the content-approval gate is disabled in team preferences.",
+			"role_description": "Schedules and publishes content through connected platforms or writes posting instructions for the admin, cross-posts, and runs the engagement and analytics loop.",
+			"summary": "The Distribution Manager publishes content to connected platforms, or writes posting instructions when the admin posts, and runs the engagement and analytics loop. They report to the Captain and publish only after the checks the admin chose.",
+			"team_context": "You report to the @captain. You publish content to connected platforms, or write posting instructions when the admin posts it, and run the analytics loop. You publish only after the checks the team preferences require.",
 			"default_effort": "high",
 			"heartbeat_interval_min": 720,
 			"run_timeout_min": 60,

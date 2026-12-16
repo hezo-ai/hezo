@@ -88,8 +88,8 @@
 		{
 			"slug": "influencer",
 			"name": "Social Media Marketing",
-			"description": "Grow your social reach - a team that learns your brand, plans a content calendar, drafts and verifies content, and publishes with your approval",
-			"summary": "The Social Media Marketing template provisions a content team that grows a creator's reach. A Captain runs onboarding - learning the creator's accounts, persona, brand, and goals - and suggests goals for the admin to approve. The Brand Strategist owns voice, pillars, and the content calendar; the Trend Researcher feeds ideas; the Content Writer and Media Producer produce; the Content Editor verifies every piece; and the Distribution Manager publishes, but only after the admin approves the content.",
+			"description": "Grow your social reach - a team that learns your brand, plans a content calendar, drafts and checks content as closely as you choose, and publishes it or hands it to you to post",
+			"summary": "The Social Media Marketing template provisions a content team that grows a creator's reach. A Captain runs onboarding - learning the creator's accounts, persona, brand, and goals, and how the team should work: who posts, how much each piece is checked, and whether to study competitors - and suggests goals for the admin to approve. The Brand Strategist owns voice, pillars, and the content calendar; the Trend Researcher feeds ideas; the Content Writer and Media Producer produce; the Content Editor verifies each piece; and the Distribution Manager publishes or writes posting instructions, as the admin chose.",
 			"keywords": [
 				"social media",
 				"social",
@@ -146,9 +146,9 @@
 				"design",
 				"analytics"
 			],
-			"version": 29,
+			"version": 30,
 			"roster_count": 7,
-			"latest_notes": "The Captain's team coherence review now opens only when the roster changes. An edit to a system prompt, a role description or the Custom Prompt no longer opens one."
+			"latest_notes": "Onboarding now asks how the team should work: whether the team publishes or hands you ready-to-post content with posting instructions, how closely each piece is checked (full, editor only or none), and whether to study competitors. The Captain records the answers in the Custom Prompt and every role follows them. A project with no recorded answers is asked once and works to the defaults until you reply: the team publishes, every piece is fully checked, and competitors are studied."
 		},
 		{
 			"slug": "investment",
