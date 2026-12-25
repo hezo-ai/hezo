@@ -59,6 +59,7 @@ import {
 import {
 	type AiProviderCredentialAndModel,
 	getProviderCredentialAndModel,
+	modelForCredential,
 	resolveRunCredential,
 } from './ai-provider-keys';
 import { checkOverBudget, type OverBudgetBlock, recordUsage } from './budget';
@@ -1717,7 +1718,11 @@ export class ChatSessionManager {
 			provider: selection.provider,
 			credential,
 			runtimeType: selection.runtimeType,
-			modelOverride: selection.modelOverride,
+			modelOverride: modelForCredential(
+				selection.provider,
+				selection.modelOverride,
+				credential.defaultModel,
+			),
 			effort,
 		};
 		const allocation = await this.allocateHostSide(sessionId, turnId, containerId, runUser, inputs);

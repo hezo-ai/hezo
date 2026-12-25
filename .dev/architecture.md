@@ -4857,7 +4857,9 @@ over the block key by key (the model and its window always together, the headers
 fields, and the address only beside its key), so a plane changes the model, who serves it, or
 where it is asked on every running instance by writing the file it already writes. A write that
 moves the model moves every agent override on this provider with it, in the same transaction:
-an override stores the model's name, and the key serves one model. A run in flight keeps the
+an override stores the model's name, and the key serves one model. A run that is starting takes
+the key, the address and the model in one read of the row (`readRunCredentialRow`), so a move
+that lands mid-start never sends the new key to the old address. A run in flight keeps the
 environment it started with, so the plane keeps the old model admitted until those end. Removing the row, rather than hiding it, is what reaches every reader of credentials
 at once. **After a re-sync the follower does what a credential route does after a change**,
 since no request made this one: it signals `AiProvidersChanged` on the global

@@ -8,6 +8,7 @@ import {
 	getAiProviderStatus,
 	getProviderCredential,
 	listAiProviders,
+	modelForCredential,
 	readAiProviderCredentialValue,
 	setDefaultAiProvider,
 	storeAiProviderKey,
@@ -446,5 +447,19 @@ describe('casUpdateAiProviderCredential', () => {
 			'next',
 		);
 		expect(missing).toBe(false);
+	});
+});
+
+describe('modelForCredential', () => {
+	it('takes the agent’s own choice, else the credential’s', () => {
+		expect(modelForCredential(AiProvider.Anthropic, 'agent-choice', 'row')).toBe('agent-choice');
+		expect(modelForCredential(AiProvider.Anthropic, null, 'row')).toBe('row');
+		expect(modelForCredential(AiProvider.Anthropic, undefined, null)).toBeNull();
+	});
+
+	it('names the model on a managed row whatever the agent still stores', () => {
+		expect(modelForCredential(AiProvider.HezoCloud, 'vendor/older', 'vendor/now')).toBe(
+			'vendor/now',
+		);
 	});
 });

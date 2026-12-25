@@ -3176,6 +3176,89 @@ describe('runAgent', () => {
 			);
 		});
 
+		// A policy swap can move the managed row to another endpoint and key while a
+		// run is starting. The run chose its credential before that, and must not
+		// send the new key to the endpoint it chose.
+		it('never pairs one endpoint with another’s key when the managed model moves mid-start', async () => {
+			let capturedCmd: string[] = [];
+			let capturedEnv: string[] = [];
+			const docker = createMockDocker({
+				execCreate: async (_id: string, opts: any) => {
+					capturedCmd = opts.Cmd;
+					capturedEnv = opts.Env;
+					return 'exec-moved';
+				},
+				execStart: async () => ({ stdout: '', stderr: '' }),
+				execInspect: async () => ({ ExitCode: 0, Running: false, Pid: 0 }),
+			});
+			const managed = {
+				baseUrl: 'https://first.example/api',
+				model: 'vendor/first',
+				apiKey: 'sk-first',
+				contextTokens: 200_000,
+				requestHeaders: {},
+				requestBody: { provider: { only: ['first'] } },
+			};
+			await syncManagedModel(db, masterKeyManager, managed);
+			let moved = false;
+			const movingDb = new Proxy(db, {
+				get(target, prop) {
+					const value = Reflect.get(target, prop, target);
+					if (prop !== 'query') return typeof value === 'function' ? value.bind(target) : value;
+					return async (sql: string, params?: unknown[]) => {
+						const result = await target.query(sql, params);
+						// The run row is written after the credential is chosen and before
+						// its key is read.
+						if (!moved && sql.includes('INSERT INTO heartbeat_runs')) {
+							moved = true;
+							await syncManagedModel(target, masterKeyManager, {
+								baseUrl: 'https://second.example/api',
+								model: 'vendor/second',
+								apiKey: 'sk-second',
+								contextTokens: 1_048_576,
+								requestHeaders: {},
+								requestBody: { provider: { only: ['second'] } },
+							});
+						}
+						return result;
+					};
+				},
+			});
+			try {
+				await runAgent(
+					{
+						db: movingDb,
+						docker,
+						masterKeyManager,
+						serverPort: 3000,
+						dataDir: testDataDir,
+						logs: new LogStreamBroker(),
+					},
+					{
+						...makeAgent(),
+						model_override_provider: 'hezo_cloud',
+						model_override_model: 'vendor/first',
+					},
+					makeTask(),
+					makeProject(),
+				);
+			} finally {
+				await syncManagedModel(db, masterKeyManager, null);
+			}
+
+			expect(moved).toBe(true);
+			expect(capturedCmd[capturedCmd.indexOf('--model') + 1]).toBe('vendor/second');
+			expect(capturedEnv).toEqual(
+				expect.arrayContaining([
+					'ANTHROPIC_BASE_URL=https://second.example/api',
+					'ANTHROPIC_AUTH_TOKEN=sk-second',
+					'CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576',
+					'CLAUDE_CODE_EXTRA_BODY={"provider":{"only":["second"]}}',
+				]),
+			);
+			expect(capturedEnv.join('\n')).not.toContain('first');
+		});
+
 		it('passes --model when the active config has default_model', async () => {
 			let capturedCmd: string[] = [];
 			const docker = createMockDocker({

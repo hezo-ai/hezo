@@ -643,6 +643,60 @@ export async function readAiProviderCredentialValue(
 	return row ? decrypt(row.encrypted_credential, encryptionKey) : null;
 }
 
+/** What a run is configured from: a credential row's key, and all the row says goes with it. */
+export interface RunCredentialRow extends CredentialRequestSettings {
+	value: string;
+	defaultModel: string | null;
+}
+
+/**
+ * The key, endpoint and model of one credential row as they stand now, or null when
+ * the row is gone.
+ *
+ * **One read, because a row can change under a run that is starting.** A hosting
+ * control plane moves a managed row to another endpoint and key at once, so an
+ * endpoint kept from the selection beside a key read later would send the new
+ * key to the old endpoint.
+ */
+export async function readRunCredentialRow(
+	db: Db,
+	masterKeyManager: MasterKeyManager,
+	configId: string,
+): Promise<RunCredentialRow | null> {
+	const encryptionKey = masterKeyManager.getKey();
+	if (!encryptionKey) throw new Error('Master key not available');
+	const result = await db.query<{
+		encrypted_credential: string;
+		default_model: string | null;
+		metadata: Record<string, unknown> | null;
+	}>(
+		'SELECT encrypted_credential, default_model, metadata FROM ai_provider_configs WHERE id = $1',
+		[configId],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	return {
+		value: decrypt(row.encrypted_credential, encryptionKey),
+		defaultModel: row.default_model,
+		...readConfigRequestSettings(row.metadata),
+	};
+}
+
+/**
+ * The model an execution names: the agent's own choice, else the credential's.
+ *
+ * A managed key serves one model, the one on its row. An agent's stored choice of
+ * it is a copy, read at another moment, so it is never what a request names.
+ */
+export function modelForCredential(
+	provider: AiProvider,
+	agentModel: string | null | undefined,
+	credentialModel: string | null,
+): string | null {
+	if (isManagedAiProvider(provider)) return credentialModel;
+	return agentModel ?? credentialModel;
+}
+
 export async function getProviderCredentialAndModel(
 	db: Db,
 	masterKeyManager: MasterKeyManager,
