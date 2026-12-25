@@ -32,6 +32,7 @@ import {
 	shellQuoteArg,
 } from '../src/services/agent-runner';
 import { LogStreamBroker } from '../src/services/log-stream-broker';
+import { syncManagedModel } from '../src/services/managed-model';
 import type { ContainerEngine } from '../src/services/sandbox/types';
 import { safeClose } from './helpers';
 import {
@@ -3116,6 +3117,62 @@ describe('runAgent', () => {
 			// smaller one makes the CLI compact too late and the endpoint refuse.
 			expect(capturedEnv).toContain(
 				`KIMI_MODEL_MAX_CONTEXT_SIZE=${kimiModelContextSize('kimi-k3')}`,
+			);
+		});
+
+		// A run reads its credential through the selection, not whole. The managed
+		// model's window went missing on that path, so every task run worked to
+		// Claude Code's own guess at it.
+		it('tells a task run everything the managed model’s credential says', async () => {
+			let capturedCmd: string[] = [];
+			let capturedEnv: string[] = [];
+			const docker = createMockDocker({
+				execCreate: async (_id: string, opts: any) => {
+					capturedCmd = opts.Cmd;
+					capturedEnv = opts.Env;
+					return 'exec-managed';
+				},
+				execStart: async () => ({ stdout: '', stderr: '' }),
+				execInspect: async () => ({ ExitCode: 0, Running: false, Pid: 0 }),
+			});
+			await syncManagedModel(db, masterKeyManager, {
+				baseUrl: 'https://models.example/api',
+				model: 'vendor/model',
+				apiKey: 'sk-managed',
+				contextTokens: 1_048_576,
+				requestHeaders: { 'x-session-id': 'tenant-1' },
+				requestBody: { provider: { only: ['one-host'] } },
+			});
+			try {
+				await runAgent(
+					{
+						db,
+						docker,
+						masterKeyManager,
+						serverPort: 3000,
+						dataDir: testDataDir,
+						logs: new LogStreamBroker(),
+					},
+					{
+						...makeAgent(),
+						model_override_provider: 'hezo_cloud',
+						model_override_model: 'vendor/model',
+					},
+					makeTask(),
+					makeProject(),
+				);
+			} finally {
+				await syncManagedModel(db, masterKeyManager, null);
+			}
+
+			expect(capturedCmd[capturedCmd.indexOf('--model') + 1]).toBe('vendor/model');
+			expect(capturedEnv).toEqual(
+				expect.arrayContaining([
+					'ANTHROPIC_BASE_URL=https://models.example/api',
+					'CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576',
+					'ANTHROPIC_CUSTOM_HEADERS=x-session-id: tenant-1',
+					'CLAUDE_CODE_EXTRA_BODY={"provider":{"only":["one-host"]}}',
+				]),
 			);
 		});
 

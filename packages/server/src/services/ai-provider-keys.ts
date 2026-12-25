@@ -45,6 +45,13 @@ export interface AiProviderCredential {
 	 */
 	contextTokens?: number | null;
 	/**
+	 * Fields merged into the body of every model request, read from
+	 * `ai_provider_configs.metadata -> 'request_body'`. Only a managed provider has
+	 * them: its hosting control plane says there which hosts may answer. Absent
+	 * means none.
+	 */
+	requestBody?: Readonly<Record<string, unknown>> | null;
+	/**
 	 * The CLI the operator chose for this credential, or null to follow the
 	 * provider default. Carried here for the same reason as `baseUrl`: it is a
 	 * per-credential value, so it cannot be derived from the provider alone.
@@ -79,6 +86,36 @@ export function readConfigRequestHeaders(
 		Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
 	);
 	return Object.keys(headers).length > 0 ? headers : null;
+}
+
+/** Read the stored request body fields off a config's jsonb metadata, if it has any. */
+export function readConfigRequestBody(metadata: unknown): Readonly<Record<string, unknown>> | null {
+	if (!metadata || typeof metadata !== 'object') return null;
+	const raw = (metadata as Record<string, unknown>).request_body;
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	return Object.keys(raw).length > 0 ? (raw as Record<string, unknown>) : null;
+}
+
+/** What a credential's metadata says about each model request made on it. */
+export interface CredentialRequestSettings {
+	baseUrl: string | null;
+	requestHeaders: Readonly<Record<string, string>> | null;
+	contextTokens: number | null;
+	requestBody: Readonly<Record<string, unknown>> | null;
+}
+
+/**
+ * All of them at once. A run reads its credential through a selection and a chat
+ * reads it whole, so each read taking these one by one is how one of them comes
+ * to miss a setting.
+ */
+export function readConfigRequestSettings(metadata: unknown): CredentialRequestSettings {
+	return {
+		baseUrl: readConfigBaseUrl(metadata),
+		requestHeaders: readConfigRequestHeaders(metadata),
+		contextTokens: readConfigContextTokens(metadata),
+		requestBody: readConfigRequestBody(metadata),
+	};
 }
 
 export interface AiProviderConfig {
@@ -166,6 +203,7 @@ export async function getProviderCredential(
 		baseUrl: result.baseUrl,
 		requestHeaders: result.requestHeaders,
 		contextTokens: result.contextTokens,
+		requestBody: result.requestBody,
 		runtime: result.runtime,
 	};
 }
@@ -183,14 +221,12 @@ export interface AiProviderCredentialAndModel extends AiProviderCredential {
  * the instance would pick?" - the question a long-lived chat session has to ask
  * after an operator moves the global default.
  */
-export interface SelectedProviderConfig {
+export interface SelectedProviderConfig extends CredentialRequestSettings {
 	configId: string;
 	/** The operator's name for this credential, as a notice names it. */
 	label: string;
 	authMethod: AiAuthMethod;
 	defaultModel: string | null;
-	baseUrl: string | null;
-	requestHeaders: Readonly<Record<string, string>> | null;
 	/** The operator's stored CLI choice; null follows the provider default. */
 	runtime: AgentRuntime | null;
 	/** {@link runtime} resolved against the provider default - the CLI this row runs on. */
@@ -290,8 +326,7 @@ export async function selectProviderConfig(
 		label: row.label,
 		authMethod: row.auth_method,
 		defaultModel: row.default_model,
-		baseUrl: readConfigBaseUrl(row.metadata),
-		requestHeaders: readConfigRequestHeaders(row.metadata),
+		...readConfigRequestSettings(row.metadata),
 		runtime: isAgentRuntime(row.runtime) ? row.runtime : null,
 		resolvedRuntime: row.resolvedRuntime,
 		usageLimitedUntil: toDateOrNull(row.usage_limited_until),
@@ -632,9 +667,7 @@ export async function getProviderCredentialAndModel(
 		value: decrypt(row.encrypted_credential, encryptionKey),
 		authMethod: row.auth_method,
 		defaultModel: row.default_model,
-		baseUrl: readConfigBaseUrl(row.metadata),
-		requestHeaders: readConfigRequestHeaders(row.metadata),
-		contextTokens: readConfigContextTokens(row.metadata),
+		...readConfigRequestSettings(row.metadata),
 		runtime: isAgentRuntime(row.runtime) ? row.runtime : null,
 	};
 }

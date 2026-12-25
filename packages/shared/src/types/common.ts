@@ -2298,8 +2298,17 @@ export const PROVIDER_RUNTIME_ADAPTERS: Record<AiProvider, ProviderRuntimeAdapte
 	// written from the hosted config at boot. Its key is locked to one model, so
 	// every slot names the run's model: a session title, a subagent or a slot left
 	// to the CLI's own default would ask for a model the key refuses.
+	//
+	// `-mid_conv_system` makes the CLI send its own notes inside the conversation as
+	// user text rather than as `system` messages, one of which follows every tool
+	// result. Measured on 2.1.280: a host that gathers `system` messages at the
+	// front of the prompt then matches its cache only as far as the first of them,
+	// so a long run paid full price for 61-66% of what it sent, and under 2% with
+	// the notes as user text. A host that leaves them in place caches alike either
+	// way. The variable is not in Claude Code's reference, so check it on a CLI bump.
 	[AiProvider.HezoCloud]: {
 		runtime: AgentRuntime.ClaudeCode,
+		staticEnv: { CLAUDE_CODE_MODEL_CAPABILITIES: '-mid_conv_system' },
 		credentialEnvByAuthMethod: { [AiAuthMethod.ApiKey]: 'ANTHROPIC_AUTH_TOKEN' },
 		runModelEnv: [
 			'ANTHROPIC_DEFAULT_OPUS_MODEL',

@@ -2,11 +2,13 @@
  * The managed provider's one credential row, kept in step with the hosted config.
  *
  * A hosting control plane writes `managedModel` beside the held master key, and
- * every boot makes the row match it: inserted when absent, rewritten only where
- * it differs, and removed when the block is. Nobody edits the row by hand (the
- * routes refuse), so the config is its only source.
+ * restates it in the policy (`managedModelSettings`) when the model changes. Every
+ * boot, and every policy swap that moves it, makes the row match: inserted when
+ * absent, rewritten only where it differs, and removed when the block is. Nobody
+ * edits the row by hand (the routes refuse), so those two are its only source.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import {
 	AI_PROVIDER_INFO,
 	AiAuthMethod,
@@ -15,21 +17,15 @@ import {
 	ManagedModelAvailability,
 } from '@hezo/shared';
 import { onPolicyChange, runtimeConfig } from '../config/runtime';
-import type { ManagedModelConfig } from '../config/types';
+import type { ManagedModelConfig, PolicyConfig } from '../config/types';
 import { decrypt, encrypt } from '../crypto/encryption';
 import type { MasterKeyManager } from '../crypto/master-key';
 import type { Db } from '../db/database';
 import { trackBackground } from '../lib/background';
 import { type KeyedLockRegistry, withKeyedLock } from '../lib/keyed-lock';
 import { withTransaction } from '../lib/sql';
-import { pinnedSetting } from '../lib/system-meta';
 import { logger } from '../logger';
-import {
-	deleteAiProviderConfig,
-	readConfigBaseUrl,
-	readConfigContextTokens,
-	readConfigRequestHeaders,
-} from './ai-provider-keys';
+import { deleteAiProviderConfig } from './ai-provider-keys';
 
 const MANAGED_PROVIDER = AiProvider.HezoCloud;
 const MANAGED_LABEL = AI_PROVIDER_INFO[MANAGED_PROVIDER].name;
@@ -45,20 +41,31 @@ interface ManagedRow {
 	metadata: Record<string, unknown> | null;
 }
 
-/** The metadata a managed row carries: its endpoint, its model's window and its request headers. */
+/** The metadata a managed row carries: its endpoint, its model's window and what each request says. */
 function managedMetadata(managed: ManagedModelConfig): Record<string, unknown> {
-	const metadata = { base_url: managed.baseUrl, context_tokens: managed.contextTokens };
-	return Object.keys(managed.requestHeaders).length > 0
-		? { ...metadata, request_headers: managed.requestHeaders }
-		: metadata;
+	return {
+		base_url: managed.baseUrl,
+		context_tokens: managed.contextTokens,
+		...(Object.keys(managed.requestHeaders).length > 0
+			? { request_headers: managed.requestHeaders }
+			: {}),
+		...(Object.keys(managed.requestBody).length > 0 ? { request_body: managed.requestBody } : {}),
+	};
 }
 
-function sameHeaders(
-	a: Readonly<Record<string, string>> | null,
-	b: Readonly<Record<string, string>>,
-): boolean {
-	const left = Object.entries(a ?? {});
-	return left.length === Object.keys(b).length && left.every(([name, value]) => b[name] === value);
+/**
+ * Point every agent set to the managed model at the model it is now.
+ *
+ * An override stores the model's name, and the key serves one model: an agent
+ * still naming the last one would have every run refused, and its settings page
+ * would show a model the list no longer has.
+ */
+async function moveOverrides(db: Db, model: string): Promise<void> {
+	await db.query(
+		`UPDATE member_agents SET model_override_model = $2, updated_at = now()
+		  WHERE model_override_provider = $1::ai_provider AND model_override_model <> $2`,
+		[MANAGED_PROVIDER, model],
+	);
 }
 
 /**
@@ -112,6 +119,7 @@ export async function syncManagedModel(
 					AiProviderStatus.Verified,
 				],
 			);
+			await moveOverrides(db, managed.model);
 		});
 		return;
 	}
@@ -124,45 +132,52 @@ export async function syncManagedModel(
 		row.status === AiProviderStatus.Verified &&
 		row.default_model === managed.model &&
 		row.runtime === null &&
-		readConfigBaseUrl(row.metadata) === managed.baseUrl &&
-		readConfigContextTokens(row.metadata) === managed.contextTokens &&
-		sameHeaders(readConfigRequestHeaders(row.metadata), managed.requestHeaders) &&
-		Object.keys(row.metadata ?? {}).length === Object.keys(managedMetadata(managed)).length;
+		isDeepStrictEqual(row.metadata, managedMetadata(managed));
 	if (unchanged) return;
 
-	await db.query(
-		`UPDATE ai_provider_configs
-		    SET label = $2, auth_method = $3::ai_auth_method, status = $4, default_model = $5,
-		        runtime = NULL, metadata = $6::jsonb,
-		        encrypted_credential = CASE WHEN $7::boolean THEN $8 ELSE encrypted_credential END,
-		        usage_limited_until = CASE WHEN $7::boolean THEN NULL ELSE usage_limited_until END,
-		        updated_at = now()
-		  WHERE id = $1`,
-		[
-			row.id,
-			MANAGED_LABEL,
-			AiAuthMethod.ApiKey,
-			AiProviderStatus.Verified,
-			managed.model,
-			JSON.stringify(managedMetadata(managed)),
-			keyChanged,
-			keyChanged ? encrypt(managed.apiKey, encryptionKey) : null,
-		],
-	);
+	await withTransaction(db, async () => {
+		await db.query(
+			`UPDATE ai_provider_configs
+			    SET label = $2, auth_method = $3::ai_auth_method, status = $4, default_model = $5,
+			        runtime = NULL, metadata = $6::jsonb,
+			        encrypted_credential = CASE WHEN $7::boolean THEN $8 ELSE encrypted_credential END,
+			        usage_limited_until = CASE WHEN $7::boolean THEN NULL ELSE usage_limited_until END,
+			        updated_at = now()
+			  WHERE id = $1`,
+			[
+				row.id,
+				MANAGED_LABEL,
+				AiAuthMethod.ApiKey,
+				AiProviderStatus.Verified,
+				managed.model,
+				JSON.stringify(managedMetadata(managed)),
+				keyChanged,
+				keyChanged ? encrypt(managed.apiKey, encryptionKey) : null,
+			],
+		);
+		await moveOverrides(db, managed.model);
+	});
 }
 
 const log = logger.child('managed-model');
 
 /**
- * The managed model this instance should carry now: the hosted config's block,
- * or none while the policy withholds it.
+ * The managed model this instance should carry now: the hosted config's block
+ * with the policy's settings over it, or none while the policy withholds it. The
+ * policy cannot provide a model on its own: with no block there is nothing to
+ * restate.
  *
  * Read inside the call, never captured: the policy is reloaded while the server
- * runs, and a plan change is what flips it.
+ * runs, and a plan change or a new model is what moves it.
  */
-export function managedModelInEffect(): ManagedModelConfig | null {
-	if (pinnedSetting('managedModel') === ManagedModelAvailability.Withheld) return null;
-	return runtimeConfig().managedModel;
+export function managedModelInEffect(
+	policy: PolicyConfig | null = runtimeConfig().policy,
+): ManagedModelConfig | null {
+	if (policy?.pinned.managedModel === ManagedModelAvailability.Withheld) return null;
+	const configured = runtimeConfig().managedModel;
+	if (!configured || !policy?.managedModelSettings) return configured;
+	const { endpoint, ...settings } = policy.managedModelSettings;
+	return { ...configured, ...settings, ...endpoint };
 }
 
 /**
@@ -182,7 +197,8 @@ export function resyncManagedModel(db: Db, masterKeyManager: MasterKeyManager): 
 }
 
 /**
- * Re-sync whenever a policy swap moves `pinned.managedModel`, and only then.
+ * Re-sync whenever a policy swap moves the managed model, and only then: whether
+ * it is offered, or anything the policy restates about it.
  *
  * The row is the one place every reader of credentials looks, so removing it on
  * `withheld` and writing it back on `available` reaches the provider list, the
@@ -201,7 +217,7 @@ export function followManagedModelPolicy(
 	afterSync: () => Promise<void>,
 ): () => void {
 	return onPolicyChange((previous, next) => {
-		if (previous?.pinned.managedModel === next?.pinned.managedModel) return;
+		if (isDeepStrictEqual(managedModelInEffect(previous), managedModelInEffect(next))) return;
 		trackBackground(
 			resyncManagedModel(db, masterKeyManager).then(
 				() =>

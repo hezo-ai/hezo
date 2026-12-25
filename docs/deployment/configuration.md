@@ -249,6 +249,7 @@ pinned unless you say so, so an ordinary instance is unaffected.
 | `policy.pinned.containerHoursSince` | - | The moment hours start counting from, as an ISO 8601 timestamp with its offset. A window that began earlier counts only from that moment. Later windows start on the anchor day as usual. |
 | `policy.pinned.backend` | - | Fixes which container backend runs agent containers (`docker` or `daytona`). |
 | `policy.pinned.managedModel` | - | `available` or `withheld`. Whether the model the hosted config provides (`managedModel`) is offered. Unset means `available`. `withheld` removes it from the AI providers, handing the default to another credential, and `available` puts it back. |
+| `policy.managedModelSettings` | - | Changes the model the hosted config provides (`managedModel`) while the instance runs. Takes `model` and `contextTokens`, and optionally `requestHeaders`, `requestBody` and `endpoint`. |
 | `policyFile` | - | Path to a JSON file holding the `policy` block. The file wins over an inline block, and is re-read when it changes. |
 
 Each key under `pinned` is independent: pin the memory budget and leave disk to
@@ -293,6 +294,34 @@ run on the providers the owner connects. Pinning `available` again puts it back
 without making it the default where another credential already is. Both take
 effect while the instance runs, and an open AI providers page or setup screen
 refreshes on its own.
+
+**Set `managedModelSettings` to change the model you provide without touching the
+instance.** The `managedModel` block in the config file is read at startup. These
+settings go over it, and Hezo applies a change while it runs:
+
+```json
+{
+  "managedBy": "Acme Cloud",
+  "pinned": {},
+  "managedModelSettings": {
+    "model": "vendor/model-name",
+    "contextTokens": 1048576,
+    "requestBody": { "provider": { "only": ["one-host"] } }
+  }
+}
+```
+
+- `model` and `contextTokens` are required together. A model's context window is
+  part of what it is, and Hezo cannot look it up.
+- `requestHeaders` replaces the headers sent with every request.
+- `requestBody` is merged into the body of every request, for a field your
+  provider reads and Hezo has no setting for.
+- `endpoint` moves the model to another address. It takes `baseUrl` and `apiKey`
+  together, so a key is only ever sent to the address it was made for.
+
+Anything you leave out stays as the config file has it. Runs already in progress
+finish on the model they started with, so keep the old one answering until they
+have. Agents set to the provided model move to the new one.
 
 **`pinned.backend` is the exception: it takes effect on restart.** The engine
 containers run on is chosen once at startup, so re-pinning it while the instance

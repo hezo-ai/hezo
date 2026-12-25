@@ -433,6 +433,34 @@ describe('the policy file', () => {
 		}
 	});
 
+	it('takes the managed model’s settings, with an address only beside its key', () => {
+		const parse = (managedModelSettings: unknown) =>
+			policySchema.parse({ managedBy: 'Acme', pinned: {}, managedModelSettings })
+				.managedModelSettings;
+		const model = { model: 'vendor/model', contextTokens: 1_048_576 };
+		const full = {
+			...model,
+			requestHeaders: { 'x-session-id': 'tenant-1' },
+			requestBody: { provider: { only: ['one-host'], allow_fallbacks: false } },
+			endpoint: { baseUrl: 'https://models.example/api', apiKey: 'sk-managed' },
+		};
+		expect(parse(model)).toEqual(model);
+		expect(parse(full)).toEqual(full);
+
+		// A model whose window nobody states is one Claude Code guesses for.
+		expect(() => parse({ model: 'vendor/model' })).toThrow(/contextTokens/);
+		// A key sent to an address it was not made for is handed to somebody else.
+		expect(() => parse({ ...model, endpoint: { baseUrl: 'https://models.example/api' } })).toThrow(
+			/apiKey/,
+		);
+		expect(() => parse({ ...model, endpoint: { apiKey: 'sk-managed' } })).toThrow(/baseUrl/);
+		expect(() =>
+			parse({ ...model, endpoint: { baseUrl: 'ftp://models.example', apiKey: 'k' } }),
+		).toThrow(/http: or https:/);
+		expect(() => parse({ ...model, requestHeaders: { 'x-a': 'b\nx-c: d' } })).toThrow(/line break/);
+		expect(() => parse({ ...model, baseUrl: 'https://models.example/api' })).toThrow();
+	});
+
 	it('rejects an unknown pinnable key rather than ignoring it', () => {
 		// `.strict()` throughout: a deployment that misspells a key must find out,
 		// not discover later that the setting was never pinned.

@@ -64,6 +64,7 @@ together from H24 on.
 | ~~H47~~ | ~~`policy.pinned.purchasedContainerHours`: the bought share of the pinned allowance~~ | a Budget page that does not call bought hours a per-period allowance | **done** |
 | **H49** | A spent hours allowance is a hard stop: no run onto a warm container, work in flight handed back, every container retired | a pinned allowance a busy instance cannot run hours past | **done**, changes self-hosted behaviour |
 | **H50** | A new Daytona container is running before anything runs in it | a run whose failure names the sandbox's state, not a toolbox 404 | **done**, changes self-hosted behaviour on Daytona |
+| **H51** | `policy.managedModelSettings` | a new model, host or address on every running instance, with no rebuild | **done** |
 
 `H1 → H3`; `H2 → H3`; `H4 → H5`; `H3 → H5`. **H9, H14, H15 and H16 are
 independent** of the SSO chain and of each other.
@@ -1208,6 +1209,36 @@ container is retired ten seconds after its run, so far more runs create a
 container than reuse one, and each create is exposed to a slow build. Why
 Daytona built slowly is not known: the agent image had not changed since
 2026-11-13.
+
+## H51 — `policy.managedModelSettings` *(done)*
+
+The `managedModel` block reaches a box once, at first boot. So a change of model
+meant rebuilding every instance, and a change of host could not reach the parts of
+a request only the instance writes. The policy file already reaches every box
+within a minute.
+
+- **`policy.managedModelSettings`**: `{ model, contextTokens, requestHeaders?,
+  requestBody?, endpoint?: { baseUrl, apiKey } }`, over the block key by key.
+  The model and its window come together, and so do an address and its key.
+- **Applied live**, by the same re-sync that follows `pinned.managedModel`. With
+  no block on disk it provides nothing.
+- **`requestBody`** reaches Claude Code as `CLAUDE_CODE_EXTRA_BODY`. It is where
+  the plane names the hosts that may answer, which a key's guardrail cannot do as
+  finely: a guardrail admits a host, not one of its price tiers.
+- **An agent set to the managed model moves with it.** Its override stores the
+  model's name, and the key refuses every other.
+- **A run in flight finishes on the environment it started with**, so the plane
+  keeps the old model admitted for as long as a run can last.
+- **An older release refuses the whole policy over the key**, so the plane writes
+  it only to a release that reads it.
+
+Shipped with it: **a task run now carries the model's window** (`contextTokens`).
+Only chats did, so a task worked to the window Claude Code guesses, and
+**Claude Code's notes inside a conversation go as user text** for this provider
+(`CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system`). Measured on 2.1.280 against
+one host that gathers `system` messages at the front: 34-39% of a long run's input
+was read from cache with the notes as they were, and 98-99% with them as user
+text.
 
 ## Already satisfied upstream — do not build these
 

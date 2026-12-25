@@ -18,7 +18,7 @@ import {
 	setPolicy,
 	setRuntimeConfig,
 } from '../src/config/runtime';
-import type { ManagedModelConfig } from '../src/config/types';
+import type { ManagedModelConfig, ManagedModelSettings, PolicyConfig } from '../src/config/types';
 import { decrypt } from '../src/crypto/encryption';
 import type { MasterKeyManager } from '../src/crypto/master-key';
 import type { Db } from '../src/db/database';
@@ -49,6 +49,7 @@ const MANAGED: ManagedModelConfig = {
 	apiKey: 'sk-managed-1',
 	contextTokens: 1_048_576,
 	requestHeaders: { 'x-session-id': 'tenant-1' },
+	requestBody: {},
 };
 
 describe('the managed provider descriptor', () => {
@@ -111,6 +112,30 @@ describe('buildProviderEnv for the managed provider', () => {
 		expect(env).toContain('ANTHROPIC_CUSTOM_HEADERS=x-session-id: tenant-1');
 	});
 
+	it('merges the stated fields into every request body, and says nothing when there are none', () => {
+		const requestBody = { provider: { only: ['one-host'], ignore: ['one-host/spot'] } };
+		const withBody = buildProviderEnv(
+			AiProvider.HezoCloud,
+			{
+				value: 'k',
+				authMethod: AiAuthMethod.ApiKey,
+				baseUrl: MANAGED.baseUrl,
+				requestBody,
+				runtime: null,
+			},
+			MODEL,
+		);
+		const entry = withBody.find((e) => e.startsWith('CLAUDE_CODE_EXTRA_BODY='));
+		expect(JSON.parse(entry?.slice('CLAUDE_CODE_EXTRA_BODY='.length) ?? '')).toEqual(requestBody);
+		expect(env.some((e) => e.startsWith('CLAUDE_CODE_EXTRA_BODY='))).toBe(false);
+	});
+
+	// A host that gathers `system` messages at the front of the prompt loses its
+	// cache at the first one the CLI puts inside the conversation.
+	it('has the CLI send its own notes inside the conversation as user text', () => {
+		expect(env).toContain('CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system');
+	});
+
 	it('puts one header per line when there are several', () => {
 		const several = buildProviderEnv(
 			AiProvider.HezoCloud,
@@ -135,6 +160,7 @@ describe('buildProviderEnv for the managed provider', () => {
 		expect(deepseek).toContain('ANTHROPIC_DEFAULT_OPUS_MODEL=deepseek-v4-pro');
 		expect(deepseek.some((e) => e.startsWith('ANTHROPIC_CUSTOM_HEADERS='))).toBe(false);
 		expect(deepseek.some((e) => e.startsWith('CLAUDE_CODE_MAX_CONTEXT_TOKENS='))).toBe(false);
+		expect(deepseek.some((e) => e.startsWith('CLAUDE_CODE_MODEL_CAPABILITIES='))).toBe(false);
 	});
 });
 
@@ -201,6 +227,23 @@ describe('syncManagedModel', () => {
 		expect(credential?.contextTokens).toBe(MANAGED.contextTokens);
 	});
 
+	// A task run builds its environment from the selection, a chat from the whole
+	// credential. A setting only one of them reads reaches half the work.
+	it('says the same about a request to a task run and to a chat', async () => {
+		const requestBody = { provider: { only: ['one-host'] } };
+		await syncManagedModel(db, masterKeyManager, { ...MANAGED, requestBody });
+		const selected = await selectProviderConfig(db, AiProvider.HezoCloud, AgentRuntime.ClaudeCode);
+		const credential = await getProviderCredential(db, masterKeyManager, AiProvider.HezoCloud);
+		const settings = {
+			baseUrl: MANAGED.baseUrl,
+			requestHeaders: MANAGED.requestHeaders,
+			contextTokens: MANAGED.contextTokens,
+			requestBody,
+		};
+		expect(selected).toMatchObject(settings);
+		expect(credential).toMatchObject(settings);
+	});
+
 	it('leaves a default the tenant chose', async () => {
 		await db.query(
 			`INSERT INTO ai_provider_configs (provider, label, encrypted_credential, is_default)
@@ -232,6 +275,7 @@ describe('syncManagedModel', () => {
 			apiKey: 'sk-managed-2',
 			contextTokens: 262_144,
 			requestHeaders: {},
+			requestBody: { provider: { only: ['one-host'] } },
 		});
 		const [row] = await managedRows();
 		expect(keyOf(row)).toBe('sk-managed-2');
@@ -239,8 +283,49 @@ describe('syncManagedModel', () => {
 		expect(row.metadata).toEqual({
 			base_url: 'https://other.example/api',
 			context_tokens: 262_144,
+			request_body: { provider: { only: ['one-host'] } },
 		});
 		expect(row.usage_limited_until).toBeNull();
+	});
+
+	it('rewrites the row when only a request body field moves', async () => {
+		const body = (host: string) => ({ ...MANAGED, requestBody: { provider: { only: [host] } } });
+		await syncManagedModel(db, masterKeyManager, body('one-host'));
+		await syncManagedModel(db, masterKeyManager, body('other-host'));
+		const [row] = await managedRows();
+		expect(row.metadata.request_body).toEqual({ provider: { only: ['other-host'] } });
+	});
+
+	// The key serves one model, so an agent still naming the last one would have
+	// every run refused.
+	it('moves an agent set to the model onto the new one, and leaves another provider’s override', async () => {
+		await syncManagedModel(db, masterKeyManager, MANAGED);
+		const agents = await db.query<{ id: string }>(
+			'SELECT id FROM member_agents ORDER BY id LIMIT 2',
+		);
+		const [onManaged, onOwn] = agents.rows.map((row) => row.id);
+		const pin = (id: string, provider: AiProvider) =>
+			db.query(
+				`UPDATE member_agents SET model_override_provider = $2::ai_provider, model_override_model = $3
+				  WHERE id = $1`,
+				[id, provider, MODEL],
+			);
+		await pin(onManaged, AiProvider.HezoCloud);
+		await pin(onOwn, AiProvider.Anthropic);
+		try {
+			await syncManagedModel(db, masterKeyManager, { ...MANAGED, model: 'vendor/next-model' });
+			const after = await db.query<{ id: string; model: string | null }>(
+				'SELECT id, model_override_model AS model FROM member_agents WHERE id = ANY($1)',
+				[[onManaged, onOwn]],
+			);
+			const models = new Map(after.rows.map((row) => [row.id, row.model]));
+			expect(models.get(onManaged)).toBe('vendor/next-model');
+			expect(models.get(onOwn)).toBe(MODEL);
+		} finally {
+			await db.query(
+				'UPDATE member_agents SET model_override_provider = NULL, model_override_model = NULL',
+			);
+		}
 	});
 
 	it('rewrites the row when only the window moves', async () => {
@@ -461,6 +546,93 @@ describe('a policy that withholds the managed model', () => {
 
 		expect(afterSync).toHaveBeenCalledTimes(1);
 		expect(await rows()).toEqual([]);
+	});
+
+	const settings = (over: Partial<ManagedModelSettings> = {}): PolicyConfig => ({
+		managedBy: 'Acme Cloud',
+		pinned: {},
+		managedModelSettings: { model: 'vendor/next-model', contextTokens: 262_144, ...over },
+	});
+
+	it('puts the policy’s settings over the config block, key by key', () => {
+		setPolicy(settings());
+		expect(managedModelInEffect()).toEqual({
+			...MANAGED,
+			model: 'vendor/next-model',
+			contextTokens: 262_144,
+		});
+		const requestBody = { provider: { only: ['one-host'] } };
+		setPolicy(
+			settings({
+				requestHeaders: {},
+				requestBody,
+				endpoint: { baseUrl: 'https://other.example/api', apiKey: 'sk-managed-2' },
+			}),
+		);
+		expect(managedModelInEffect()).toEqual({
+			baseUrl: 'https://other.example/api',
+			apiKey: 'sk-managed-2',
+			model: 'vendor/next-model',
+			contextTokens: 262_144,
+			requestHeaders: {},
+			requestBody,
+		});
+	});
+
+	it('provides no model from the policy alone, and none while the policy withholds it', () => {
+		setPolicy({ ...settings(), pinned: { managedModel: ManagedModelAvailability.Withheld } });
+		expect(managedModelInEffect()).toBeNull();
+		setRuntimeConfig({ ...runtimeConfig(), managedModel: null });
+		setPolicy(settings());
+		expect(managedModelInEffect()).toBeNull();
+	});
+
+	// The whole point of the block: a new model on a running instance, from the
+	// deployment's side alone.
+	it('moves the model, its window and its request body on a swap, and back when the block goes', async () => {
+		await resyncManagedModel(db, masterKeyManager);
+		stopFollowing = followManagedModelPolicy(db, masterKeyManager, afterSync);
+		const requestBody = { provider: { only: ['one-host'] } };
+
+		setPolicy(settings({ requestBody }));
+		await waitForBackground();
+		expect(
+			await selectProviderConfig(db, AiProvider.HezoCloud, AgentRuntime.ClaudeCode),
+		).toMatchObject({
+			defaultModel: 'vendor/next-model',
+			baseUrl: MANAGED.baseUrl,
+			contextTokens: 262_144,
+			requestBody,
+		});
+		expect(afterSync).toHaveBeenCalledTimes(1);
+
+		// The same settings again, as a deployment that writes the file on a timer.
+		setPolicy(settings({ requestBody }));
+		await waitForBackground();
+		expect(afterSync).toHaveBeenCalledTimes(1);
+
+		setPolicy(policy());
+		await waitForBackground();
+		expect(
+			await selectProviderConfig(db, AiProvider.HezoCloud, AgentRuntime.ClaudeCode),
+		).toMatchObject({
+			defaultModel: MODEL,
+			contextTokens: MANAGED.contextTokens,
+			requestBody: null,
+		});
+	});
+
+	it('takes a new address and its key together on a swap', async () => {
+		await resyncManagedModel(db, masterKeyManager);
+		stopFollowing = followManagedModelPolicy(db, masterKeyManager, afterSync);
+		setPolicy(
+			settings({ endpoint: { baseUrl: 'https://other.example/api', apiKey: 'sk-managed-2' } }),
+		);
+		await waitForBackground();
+		expect(await getProviderCredential(db, masterKeyManager, AiProvider.HezoCloud)).toMatchObject({
+			baseUrl: 'https://other.example/api',
+			value: 'sk-managed-2',
+		});
 	});
 
 	it('stops following once told to', async () => {

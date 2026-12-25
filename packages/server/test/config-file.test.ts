@@ -183,6 +183,19 @@ describe('loadConfigFile', () => {
 				});
 			});
 
+			it('takes fields for every request body, and refuses a body that is not an object', () => {
+				const path = write(
+					`module.exports = { ${HOSTED}, ${MODEL_BLOCK(", requestBody: { provider: { only: ['one-host'] } }")} };`,
+				);
+				expect(loadConfigFile(path).managedModel?.requestBody).toEqual({
+					provider: { only: ['one-host'] },
+				});
+				const other = write(
+					`module.exports = { ${HOSTED}, ${MODEL_BLOCK(", requestBody: 'provider'")} };`,
+				);
+				expect(() => loadConfigFile(other)).toThrow(/requestBody/);
+			});
+
 			// Claude Code guesses a window for a model it does not know, and refuses past the guess.
 			it('is refused without the model’s window, or with one that is not a positive whole number', () => {
 				const block = (window: string) =>

@@ -1316,6 +1316,7 @@ describe('runtime adapter behaviour beyond MCP', () => {
 		baseUrl: null,
 		requestHeaders: null,
 		contextTokens: null,
+		requestBody: null,
 		...over,
 	});
 

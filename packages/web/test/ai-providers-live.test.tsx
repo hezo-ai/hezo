@@ -79,6 +79,7 @@ const MANAGED: ManagedModelConfig = {
 	apiKey: 'sk-managed',
 	contextTokens: 1_048_576,
 	requestHeaders: {},
+	requestBody: {},
 };
 
 /** What the server's policy follower does on a swap, then the signal it sends. */

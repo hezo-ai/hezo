@@ -341,6 +341,65 @@ const umamiAnalyticsSchema = z
 	})
 	.strict();
 
+/** An HTTP header name: one or more token characters. */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/**
+ * Where the managed model answers. `http:` as well as `https:`: the plane is the
+ * only writer, and a fleet the plane runs on one machine points it at a local
+ * stand-in no agent container could trust a certificate from.
+ */
+const managedModelBaseUrl = z.url().refine((value) => /^https?:\/\//.test(value), {
+	message: 'baseUrl must be an http: or https: URL',
+});
+
+const managedModelKey = z.string().trim().min(1);
+
+/**
+ * What a request to the managed model says, wherever it is stated: the one model
+ * the key may ask for, that model's context window in tokens, the headers every
+ * request carries, and the fields merged into every request's body. A header
+ * value cannot hold a line break, since the CLI reads the headers one per line.
+ *
+ * The window is required beside the model. Claude Code guesses one for a model it
+ * does not recognise, far below what these models take, and refuses any prompt
+ * past it without sending a request.
+ */
+const managedModelRequestShape = {
+	model: z.string().trim().min(1),
+	contextTokens: z.int().positive(),
+	requestHeaders: z
+		.record(
+			z.string().regex(HEADER_NAME),
+			z.string().regex(/^[^\r\n]*$/, { message: 'must not contain a line break' }),
+		)
+		.optional(),
+	requestBody: z.record(z.string().min(1), z.json()).optional(),
+};
+
+/**
+ * The model a hosting control plane provides, as the config file states it once,
+ * at first boot: where it answers, its key, and what each request says.
+ */
+const managedModelSchema = z
+	.object({ baseUrl: managedModelBaseUrl, apiKey: managedModelKey, ...managedModelRequestShape })
+	.strict();
+
+/**
+ * The same model as the policy restates it while the server runs, over the config
+ * file's block. The address and its key move together or not at all: a key sent
+ * to an address it was not made for is a key handed to somebody else.
+ */
+const managedModelSettingsSchema = z
+	.object({
+		...managedModelRequestShape,
+		endpoint: z
+			.object({ baseUrl: managedModelBaseUrl, apiKey: managedModelKey })
+			.strict()
+			.optional(),
+	})
+	.strict();
+
 /**
  * The pinned-settings block. Also the shape of the standalone policy file, which
  * is why it is exported: one schema for both, so a file the deployer writes and
@@ -405,6 +464,7 @@ export const policySchema = z
 					});
 				}
 			}),
+		managedModelSettings: managedModelSettingsSchema.optional(),
 		support: z.object({ chatwoot: chatwootSupportSchema }).strict().optional(),
 		analytics: z.object({ umami: umamiAnalyticsSchema }).strict().optional(),
 	})
@@ -507,40 +567,6 @@ export const seedSchema = z
 	.object({
 		locale: localeSettingsSchema.optional(),
 		project: z.object({ description: projectBriefSchema }).strict().optional(),
-	})
-	.strict();
-
-/** An HTTP header name: one or more token characters. */
-const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-
-/**
- * The model a hosting control plane provides: the endpoint Claude Code is pointed
- * at, the one model its key may ask for, the key, that model's context window in
- * tokens, and the headers every request carries. A header value cannot hold a
- * line break, since the CLI reads the headers one per line.
- *
- * The window is required. Claude Code guesses one for a model it does not
- * recognise, far below what these models take, and refuses any prompt past it
- * without sending a request.
- *
- * The endpoint may be `http:` as well as `https:`. The plane is the only writer
- * of this block, and a fleet the plane runs on one machine points it at a local
- * stand-in no agent container could trust a certificate from.
- */
-const managedModelSchema = z
-	.object({
-		baseUrl: z.url().refine((value) => /^https?:\/\//.test(value), {
-			message: 'baseUrl must be an http: or https: URL',
-		}),
-		model: z.string().trim().min(1),
-		apiKey: z.string().trim().min(1),
-		contextTokens: z.int().positive(),
-		requestHeaders: z
-			.record(
-				z.string().regex(HEADER_NAME),
-				z.string().regex(/^[^\r\n]*$/, { message: 'must not contain a line break' }),
-			)
-			.optional(),
 	})
 	.strict();
 
