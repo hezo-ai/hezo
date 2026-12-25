@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.88.0 - 2026-12-25
+
+### Features
+
+- **server:** let the hosting plane change the managed model on a running instance ([#1261](https://github.com/hezo-ai/hezo/pull/1261))
+- **teams:** ask how the Investment Portfolio team should work at onboarding ([#1260](https://github.com/hezo-ai/hezo/pull/1260))
+- **teams:** ask how the Social Media Marketing team should work at onboarding ([#1258](https://github.com/hezo-ai/hezo/pull/1258))
+
+### Documentation
+
+- **cloud:** a move to own AI happens at once ([#1259](https://github.com/hezo-ai/hezo/pull/1259))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.87.1...0.88.0
+
 ## 0.87.1 - 2026-12-14
 
 ### Bug Fixes
