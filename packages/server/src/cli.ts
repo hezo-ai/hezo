@@ -969,7 +969,11 @@ export function resolveConfig(
 		masterKeyHeld: heldKey !== undefined,
 		// File-only, like the held key it sits beside: the plane writes both.
 		managedModel: file.managedModel
-			? { ...file.managedModel, requestHeaders: file.managedModel.requestHeaders ?? {} }
+			? {
+					...file.managedModel,
+					requestHeaders: file.managedModel.requestHeaders ?? {},
+					requestBody: file.managedModel.requestBody ?? {},
+				}
 			: null,
 		configPath,
 	};

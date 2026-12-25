@@ -55,6 +55,7 @@ const MANAGED_MODEL: ManagedModelConfig = {
 	apiKey: 'sk-managed',
 	contextTokens: 1_048_576,
 	requestHeaders: { 'x-session-id': 'tenant-1' },
+	requestBody: {},
 };
 
 const BRIEF = 'A newsletter for our climbing gym. Weekly routes and events.';
@@ -188,14 +189,10 @@ describe('startup with a held master key', () => {
 	// what gives it a model, before the unlock hook sends the seeded brief to it.
 	it('writes the model its control plane provides, and removes it once the plane stops', async () => {
 		const dataDir = freshDataDir();
-		const managedModel = {
-			baseUrl: 'https://models.example/api',
-			model: 'vendor/model',
-			apiKey: 'sk-managed',
-			contextTokens: 1_048_576,
-			requestHeaders: { 'x-session-id': 'tenant-1' },
-		};
-		const first = await boot(dataDir, { masterKey: keyFor(PHRASE_A), managedModel });
+		const first = await boot(dataDir, {
+			masterKey: keyFor(PHRASE_A),
+			managedModel: MANAGED_MODEL,
+		});
 		expect(await getAiProviderStatus(first.db)).toEqual({
 			configured: true,
 			providers: [AiProvider.HezoCloud],

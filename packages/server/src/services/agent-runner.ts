@@ -85,8 +85,10 @@ import {
 	type AiProviderCredential,
 	getAiProviderConfig,
 	missingCredentialReason,
+	modelForCredential,
 	readActiveUsageHold,
 	readAiProviderCredentialValue,
+	readRunCredentialRow,
 	recordCredentialAllowance,
 	resolveRunCredential,
 } from './ai-provider-keys';
@@ -397,6 +399,7 @@ export function buildProviderEnv(
 		baseUrl: credential.baseUrl ?? null,
 		requestHeaders: credential.requestHeaders ?? null,
 		contextTokens: credential.contextTokens ?? null,
+		requestBody: credential.requestBody ?? null,
 	};
 	const out: string[] = [];
 	// What this CLI needs regardless of provider, then the provider's own bag with
@@ -2157,7 +2160,7 @@ export async function runAgent(
 	if (!selection.ok) return finalizeFailure(selection.reason);
 	const { provider } = selection;
 	const runtimeType: AgentRuntime = selection.runtime;
-	const storedCredential = await readAiProviderCredentialValue(
+	const storedCredential = await readRunCredentialRow(
 		deps.db,
 		deps.masterKeyManager,
 		selection.config.configId,
@@ -2168,14 +2171,18 @@ export async function runAgent(
 			missingCredentialReason(provider, { override: selection.requiredRuntime === null }),
 		);
 	}
-	let credential = { ...selection.config, value: storedCredential };
+	let credential = { ...selection.config, ...storedCredential };
 	runSecrets.addAll(credentialSecretValues(credential.value));
 	// The hold this run saw when it chose its credential. Only a run that started
 	// under a hold - the one run testing a lapsed hold, or one a person asked for -
 	// lifts it once it gets a turn.
 	const usageHoldSeen = selection.config.usageLimitedUntil;
 
-	const modelOverride = agent.model_override_model ?? credential.defaultModel ?? null;
+	const modelOverride = modelForCredential(
+		provider,
+		agent.model_override_model,
+		credential.defaultModel,
+	);
 	// Every run names its model. Left to choose, a CLI picks whatever its release
 	// defaults to, and one upgrade moved a whole fleet onto a model that spends an
 	// allowance about twice as fast.

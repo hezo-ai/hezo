@@ -4850,9 +4850,17 @@ an unchanged boot writes nothing, and a changed key starts unheld; removed, thro
 `deleteAiProviderConfig` and its default hand-on, when the block is, **or while the policy
 pins `managedModel: withheld`**. That pin is how a plane sells a plan on which the customer
 brings their own AI: the block stays on disk, `managedModelInEffect` reads the policy inside
-the call, and `followManagedModelPolicy` re-syncs the row whenever a policy swap moves the key
-(the `onPolicyChange` listener in `config/runtime.ts`), so moving between plans needs no
-restart. Removing the row, rather than hiding it, is what reaches every reader of credentials
+the call, and `followManagedModelPolicy` re-syncs the row whenever a policy swap moves what
+that answers (the `onPolicyChange` listener in `config/runtime.ts`), so moving between plans
+needs no restart. **The policy also restates the model itself**: `managedModelSettings` goes
+over the block key by key (the model and its window always together, the headers, the body
+fields, and the address only beside its key), so a plane changes the model, who serves it, or
+where it is asked on every running instance by writing the file it already writes. A write that
+moves the model moves every agent override on this provider with it, in the same transaction:
+an override stores the model's name, and the key serves one model. A run that is starting takes
+the key, the address and the model in one read of the row (`readRunCredentialRow`), so a move
+that lands mid-start never sends the new key to the old address. A run in flight keeps the
+environment it started with, so the plane keeps the old model admitted until those end. Removing the row, rather than hiding it, is what reaches every reader of credentials
 at once. **After a re-sync the follower does what a credential route does after a change**,
 since no request made this one: it signals `AiProvidersChanged` on the global
 `ai-providers:global` room, so an open setup screen refetches and shows the model it now has
@@ -4870,7 +4878,15 @@ cached. Its model's window rides there too (`metadata -> 'context_tokens'`,
 `AiProviderCredential.contextTokens`), and the adapter sends it as
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`: Claude Code guesses a window for a model it does not
 recognise, refuses a prompt past the guess without sending it, and compacts against the stated
-window as against its own. The key is the run CLI's own model credential (`ANTHROPIC_AUTH_TOKEN`), the existing
+window as against its own. So do the fields merged into every request's body
+(`metadata -> 'request_body'`, sent as `CLAUDE_CODE_EXTRA_BODY`), which is where a plane names
+the hosts that may answer. **A task run reads these through `selectProviderConfig` and a chat
+through `getProviderCredentialAndModel`; both take them from `readConfigRequestSettings`**, since
+reading them one by one is how the task path came to miss the window. The binding also sets
+`CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system`, which has the CLI send its notes inside the
+conversation as user text: a host that gathers `system` messages at the front of the prompt
+otherwise caches nothing after the first one, and pays for most of a long run again on every
+call. The key is the run CLI's own model credential (`ANTHROPIC_AUTH_TOKEN`), the existing
 exception to the plaintext rule. The key serves one model and refuses every other, so the
 binding's `runModelEnv` sets every slot (`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL`) to the run's model, and `claudeCodeProviderUsesCustomEndpoint`
@@ -7637,8 +7653,8 @@ unlock from. With no setup screen, the boot also creates the admin account and s
 instance's address from `webUrl` (only while none is stored), after the default team exists
 and before the unlock hook starts anything that addresses the admin.
 
-**`managedModel`, hosted only.** `{ baseUrl, model, apiKey, contextTokens, requestHeaders? }`:
-the model a hosting control plane provides, accepted only beside `custodianMasterKey`, since
+**`managedModel`, hosted only.** `{ baseUrl, model, apiKey, contextTokens, requestHeaders?,
+requestBody? }`: the model a hosting control plane provides, accepted only beside `custodianMasterKey`, since
 the row it becomes holds an encrypted key and only a held key guarantees the boot is unlocked
 to write it. `baseUrl` must be `http:` or `https:` (a plane running its fleet on one machine
 points it at a local plain-HTTP stand-in), `contextTokens` is the model's window as a positive
@@ -7646,7 +7662,8 @@ integer, and a header value may not hold a line break, since the CLI reads the h
 line. The same boot step writes it as the managed provider's credential (§ 6 *Providers and
 runtimes*), after the admin and address and before the unlock hook, whose seeded brief needs a
 model to answer it; a failure there is a fatal `HeldMasterKeyError`. A boot without the block
-removes that credential, and so does one whose policy pins `managedModel: withheld`.
+removes that credential, and so does one whose policy pins `managedModel: withheld`. The policy
+restates everything in it live through `managedModelSettings`.
 
 **The `seed` block.** `seed: { locale?, project? } | null` is what a provisioner hands a
 first run: a full `LocaleSettings` and a project brief. Its schema calls the validators the

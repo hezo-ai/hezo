@@ -222,6 +222,8 @@ export interface RuntimeEnvContext {
 	requestHeaders: Readonly<Record<string, string>> | null;
 	/** The model's context window in tokens, as the credential states it; null when it states none. */
 	contextTokens: number | null;
+	/** Fields merged into the body of every model request on the credential; null when it has none. */
+	requestBody: Readonly<Record<string, unknown>> | null;
 }
 
 /** What a runtime needs to contribute argv beyond the per-runtime arg tables. */

@@ -325,7 +325,7 @@ describe('resolveConfig', () => {
 			expect(resolveConfig(argv(), EMPTY_ENV).masterKeyHeld).toBe(false);
 		});
 
-		it('carries the model it provides, with no headers when the file names none', () => {
+		it('carries the model it provides, with no headers or body fields when the file names none', () => {
 			const managedModel = {
 				baseUrl: 'https://models.example/api',
 				model: 'vendor/model',
@@ -333,7 +333,11 @@ describe('resolveConfig', () => {
 				contextTokens: 1_048_576,
 			};
 			const config = resolveConfig(withConfig({ ...HOSTED, managedModel }), EMPTY_ENV);
-			expect(config.managedModel).toEqual({ ...managedModel, requestHeaders: {} });
+			expect(config.managedModel).toEqual({
+				...managedModel,
+				requestHeaders: {},
+				requestBody: {},
+			});
 			expect(resolveConfig(withConfig(HOSTED), EMPTY_ENV).managedModel).toBeNull();
 		});
 	});

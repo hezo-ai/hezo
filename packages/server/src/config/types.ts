@@ -328,6 +328,14 @@ export interface PolicyConfig {
 		managedModel?: ManagedModelAvailability;
 	};
 	/**
+	 * What the managed model is now, restated over the config file's block. The
+	 * block reaches an instance once, at first boot; this is read live, so a
+	 * deployment changes the model, its window, what each request says, or where
+	 * the model answers, without touching the instance again. Absent means the
+	 * block as written.
+	 */
+	managedModelSettings?: ManagedModelSettings;
+	/**
 	 * Where the person signed in asks this deployment for help. Absent means the
 	 * instance offers no support channel, and nothing in the UI mentions one.
 	 */
@@ -585,17 +593,33 @@ export interface HezoConfig {
 	managedModel: ManagedModelConfig | null;
 }
 
-/** The hosting control plane's model, as the config file states it. */
-export interface ManagedModelConfig {
+/** Where the managed model answers, and the key made for that address. */
+export interface ManagedModelEndpoint {
 	/** The Anthropic-compatible endpoint Claude Code is pointed at. */
 	baseUrl: string;
+	apiKey: string;
+}
+
+/** The hosting control plane's model, as the config file states it. */
+export interface ManagedModelConfig extends ManagedModelEndpoint {
 	/** The one model the key may ask for, which every model slot names. */
 	model: string;
-	apiKey: string;
 	/** The model's context window in tokens, which Claude Code cannot know on its own. */
 	contextTokens: number;
 	/** Headers every model request carries. */
 	requestHeaders: Readonly<Record<string, string>>;
+	/** Fields merged into the body of every model request. */
+	requestBody: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The same model as the policy restates it. The model and its window are always
+ * given together; anything left out stays as the config file has it.
+ */
+export interface ManagedModelSettings
+	extends Pick<ManagedModelConfig, 'model' | 'contextTokens'>,
+		Partial<Pick<ManagedModelConfig, 'requestHeaders' | 'requestBody'>> {
+	endpoint?: ManagedModelEndpoint;
 }
 
 /** Expand a leading `~` and make the path absolute. */

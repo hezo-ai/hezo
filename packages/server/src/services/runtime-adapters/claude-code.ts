@@ -179,6 +179,7 @@ export const claudeCodeAdapter: RuntimeAdapter = {
 				`ANTHROPIC_CUSTOM_HEADERS=${headers.map(([name, value]) => `${name}: ${value}`).join('\n')}`,
 			);
 		}
+		if (ctx.requestBody) out.push(`CLAUDE_CODE_EXTRA_BODY=${JSON.stringify(ctx.requestBody)}`);
 		return out;
 	},
 	build(descriptors: readonly McpDescriptor[], ctx): McpInjection {
