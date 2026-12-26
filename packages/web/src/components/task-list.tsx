@@ -33,7 +33,7 @@ import { SuggestTasksButton } from './suggest-tasks-button';
 import { TaskMentionTooltipContent } from './task-mention-tooltip';
 import { TaskPriorityBadge } from './task-priority-badge';
 import { TaskRunDot } from './task-run-dot';
-import { TaskStatusBadge } from './task-status-badge';
+import { TaskStatusBadge, TaskStatusDot } from './task-status-badge';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { type Column, DataTable, type DataTableSort } from './ui/data-table';
@@ -590,7 +590,17 @@ export function TaskList({ projectId }: TaskListProps) {
 			header: t(SORT_FIELD_TEXT.status),
 			sortKey: 'status' satisfies SortField,
 			width: '100px',
-			render: (row) => <TaskStatusBadge status={row.status} />,
+			// Below `md` the pill becomes a dot, so the title gets the width.
+			render: (row) => (
+				<>
+					<span className="inline-flex md:hidden">
+						<TaskStatusDot status={row.status} testId="task-status-dot" />
+					</span>
+					<span className="hidden md:inline">
+						<TaskStatusBadge status={row.status} testId="task-status-badge" />
+					</span>
+				</>
+			),
 		},
 		{
 			key: 'priority',
