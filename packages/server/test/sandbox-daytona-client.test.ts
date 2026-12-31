@@ -549,9 +549,9 @@ describe('a command that never ends', () => {
 
 describe('a command whose start is cut off', () => {
 	/** A start that answers nothing and ends only when its signal says so. */
-	function stubHangingStart(): Call[] {
+	function stubHangingStart(kill: () => Response = () => json({})): Call[] {
 		return stubFetch((call) => {
-			if (call.url.endsWith('processes:kill')) return json({});
+			if (call.url.endsWith('processes:kill')) return kill();
 			return new Promise((_resolve, reject) => {
 				const { signal } = call;
 				if (signal?.aborted) return reject(signal.reason);
@@ -577,6 +577,27 @@ describe('a command whose start is cut off', () => {
 		const { tag } = calls[0].body as { tag: string };
 		expect(tag).toMatch(/^hezo-/);
 		expect(calls[1]).toMatchObject({ url: `${TOOLBOX}/sbx-1/processes:kill`, body: { tag } });
+	});
+
+	const kills = (calls: Call[]) => calls.filter((c) => c.url.endsWith('processes:kill'));
+	const incomplete = () => refusal(408, 'PROCESS_KILL_INCOMPLETE', 'still running');
+
+	it('is ended again when the API says it could not end it yet', async () => {
+		const answers = [incomplete()];
+		const calls = stubHangingStart(() => answers.shift() ?? json({}));
+		const err = await failure(client().execute(sandbox, HI, { timeoutMs: 5 }));
+		expect(err.name).toBe('TimeoutError');
+		expect(kills(calls)).toHaveLength(2);
+	});
+
+	it('says so when it could not be ended, and still reports why it was given up', async () => {
+		const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		stubHangingStart(incomplete);
+		const err = await failure(client().execute(sandbox, HI, { timeoutMs: 5 }));
+		expect(err.name).toBe('TimeoutError');
+		const lines = [...said.mock.calls, ...warned.mock.calls].flat().join('\n');
+		expect(lines).toContain('could not end the command tagged hezo-');
 	});
 });
 

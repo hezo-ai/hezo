@@ -743,11 +743,12 @@ export class DaytonaClient implements DaytonaApi {
 
 	private async killByTag(base: string, tag: string): Promise<void> {
 		try {
-			await this.send('POST', `${base}/processes:kill`, {
+			const res = await this.send('POST', `${base}/processes:kill`, {
 				headers: JSON_HEADERS,
 				body: JSON.stringify({ tag }),
 				retry: true,
 			});
+			if (!res.ok) throw new Error(`${res.status}: ${bodySnippet(await res.text())}`);
 		} catch (e) {
 			log.warn(`could not end the command tagged ${tag}: ${(e as Error).message}`);
 		}
