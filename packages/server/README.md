@@ -35,7 +35,7 @@ Starts the server on port 3100 with hot reload. In dev, PGlite data persists at 
 | `--asset-storage-url <url>` | - | S3-compatible object storage for asset files (`s3://KEY:SECRET@endpoint/bucket[/prefix]`); omit to store assets under the data directory (config: `assetStorage.url`) |
 | `--sandbox-backend <name>` | `docker` | Where agent containers run: `docker` (the local daemon) or `daytona` (a managed sandbox service). A managed backend that cannot be reached is fatal at startup - Hezo never falls back to local Docker (config: `containers.backend`) |
 | `--daytona-api-key <key>` | - | Daytona API key, required when `--sandbox-backend` is `daytona` (config: `containers.daytona.apiKey`) |
-| `--daytona-api-url <url>` | Daytona's public API | Daytona API base URL, for a regional or self-hosted endpoint (config: `containers.daytona.apiUrl`) |
+| `--daytona-api-url <url>` | Daytona's public API | Daytona API base URL, for a Daytona v2 API at another address (config: `containers.daytona.apiUrl`) |
 | `--master-key <phrase>` | - | Twelve-word master key to set up/unlock on startup (env: `HEZO_MASTER_KEY`). Never read from the config file - it must not be written to disk |
 | `--web-url <url>` | same origin | Public base URL for sign-in redirects (config: `webUrl`) |
 | `--reset` | `false` | Start fresh (existing `pgdata` is renamed aside, not deleted). Flag only - in a config file it would wipe on every restart |

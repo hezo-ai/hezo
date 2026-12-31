@@ -2021,11 +2021,13 @@ Three shared pieces sit alongside it so the two implementations cannot drift:
   to buffer a file *before* `readBytes` buffers it - asking by reading and measuring
   afterwards is the check happening after the damage.
   - **Daytona** implements it over the toolbox file API. Every endpoint was measured
-    against the live service and several do not behave as the spec reads: `files/folder`
-    answers **201**; `files/find` matches file **content** rather than names, so
-    `findByName` walks the directory listing instead of using an endpoint that looks right
-    and silently finds nothing; and a `DELETE` of a **non-empty directory** is refused with
-    a 400 unless `recursive=true` is passed, deleting nothing. That last one is why
+    against the live service and several need care: `files/folder` creates missing parents
+    but gives the mode to the last one alone, and **resets the mode of a directory that
+    already exists**, so the adapter creates only what is missing; `files/find` matches file
+    **content** rather than names, so `findByName` walks the directory listing instead of
+    using an endpoint that looks right and silently finds nothing; and a `DELETE` of a
+    **non-empty directory** is refused unless `recursive=true` is passed, deleting nothing.
+    That last one is why
     `removeDir` passes the flag and treats a path still present afterwards as an error
     rather than a shrug: its caller is the per-run scrub of the runtime home, so a delete
     that quietly did nothing left the provider credential on the provider's disk for the
@@ -2050,11 +2052,10 @@ Three shared pieces sit alongside it so the two implementations cannot drift:
 - **`sandbox/handle.ts`** — `SandboxHandle.exec()` collapses the
   `execCreate`/`execStart`/`execInspect` triad into one call returning the exit code with
   the output, and expresses privilege as **`elevated: boolean`** rather than a username.
-  A username is an instruction only Docker can follow: third-party providers set a user at
-  sandbox creation and ignore a per-exec one, and their *default* identity differs, so each
-  backend renders the intent its own way. Docker maps `elevated` onto `User: root` vs the
-  detected run user; Daytona already execs as root, so it renders the unelevated case as
-  `runuser -u <user> --` — deprivileging, the inverse render.
+  A username is not something every backend can be handed: a provider may fix the user at
+  sandbox creation, and their *default* identity differs, so each backend renders the
+  intent its own way. Docker maps `elevated` onto `User: root` vs the detected run user;
+  Daytona's process API takes a `user` per command and gets the same two names.
 - **`sandbox/proc-scripts.ts`** — the `/proc` scan and kill scripts, plus the `df` disk
   measurement behind `ContainerEngine.diskUsedBytes`. They are plain POSIX shell and nothing
   in them is runtime-specific, only the transport that carries them, so both engines run the
@@ -2072,88 +2073,111 @@ Three shared pieces sit alongside it so the two implementations cannot drift:
   previous figure alone; reporting an unmeasurable container as empty would defeat the
   pool's recycle rung, which had no input at all before this and so could never fire.
 
-**The Daytona adapter** is four files and absorbs four API differences entirely within
-itself: create also *starts* the sandbox (so `startContainer` is a no-op on one already
-running); there is no per-exec user; there is no image store, because a custom image
-arrives as **Dockerfile text** Daytona builds and caches by a hash of that text (which is
-why the image reference must be **digest-pinned** — a tag-pinned `FROM` is byte-identical
-forever, so the cache never invalidates and the sandbox serves a stale toolchain
-indefinitely); and stdout and stderr arrive **merged**, with the response's `stdout`/
-`stderr` fields always null. The stream split is load-bearing upstream — the agent
-stream-json parser routes on it, and a git exec parses stdout for shas while git writes
-progress to stderr — so the adapter recovers it by redirecting stderr to a per-exec file
-and draining it with a bounded `tail -c`. On the streaming path that means stderr arrives
-as one chunk at the end rather than interleaved: the honest cost of a provider that merges
-the two.
+**The Daytona adapter** speaks Daytona's **v2** API (`api.daytona.com`) and is hand-written
+REST and WebSocket, with no vendor SDK. `client.ts` is the transport, `process-log.ts`
+decodes a command's output, `files.ts` is the file seam, `engine.ts` maps all of it onto
+`ContainerEngine`, and `api-url.ts` / `v0-containers-notice.ts` carry an instance over from
+v0 (below). It absorbs these differences within itself:
+
+- **A sandbox is a virtual machine with its own kernel**, not a container on a shared one
+  (measured: its root cgroup has `memory.stat` and neither `memory.current` nor
+  `memory.max`). So `buildMemoryUsageScript({ ownKernel: true })` adds the charge up from
+  `memory.stat`; the ordinary script reads files that are not there and would answer "no
+  reading" for ever, which turns the memory cap off without a word.
+- **A create also starts it**, so `startContainer` is a no-op on one already running.
+- **There is no image pull.** `POST /images` takes **Dockerfile text** and answers the same
+  image for the same text, which is why the image reference must be **digest-pinned**: a
+  tag-pinned `FROM` is byte-identical forever, so the sandbox would serve a stale toolchain
+  indefinitely. The image is anonymous, and Daytona deletes it after a week without a
+  sandbox created from it; the next create builds it again.
+- **CPU is asked for in cores of two vCPUs** and disk has a 10 GB floor (both measured).
+  Reserved and maximum are set alike, because a maximum left out is 16 cores and all the
+  memory a sandbox may have.
+- **`persistent: true` is set on every create.** Without it Daytona deletes the disk when the
+  sandbox stops. The lifetime is always sent too: left out, it is five minutes.
+- **`wake_on_request: false` is set on every sandbox.** With a project default of on, a stray
+  read of a stopped sandbox would start it and its billing.
+
+**A sandbox's lifetime is bounded, and Hezo moves the bound.** Daytona stops a sandbox a
+fixed time after its last start however busy it is, and 24 hours is the longest that every
+plan allows. `DaytonaEngine.usable` - which every command and the periodic memory reading go
+through - renews the policy once half of it has gone, so a container is never handed a
+command with less than twelve hours ahead of it and a run that outlasts even that is carried
+by the memory reading. The idle timeout of ten minutes is a backstop for a server that died
+holding sandboxes; Hezo suspends idle containers itself, sooner.
+
+**A reading is trusted only once the provider has recorded it.** Reads alternate between two
+sources: for up to two seconds after a create or a start, `running` can be followed by
+`pending` or `assigned` (measured, about one create in eight), and a command sent in that
+window is answered `unknown sandbox` or `the sandbox could not be reached`. Two fields say so:
+`version: 0` marks a status that may be ahead of the record, and `start_pending` stays true
+until an accepted start has landed. `isSettled` refuses both, and every wait goes through it.
 
 **A start is confirmed, not assumed.** `startContainer` resolves only once the sandbox reads
-`started`, because the pool hands a resumed container to a run the moment it returns. Measured
-against the live API, one stop-then-start in four answered `200` and never moved the sandbox:
-it stayed `stopped` with `desiredState: stopped` for the whole two minutes it was watched, the
-run began on a stopped sandbox, and the status sync failed it ten seconds later. The adapter
-waits for `started`; a sandbox still moving, or still wanting `started`, is waited on (a second
-start mid-transition answers 409), while one back at rest with nothing in flight after a short
+`running` and settled, because the pool hands a resumed container to a run the moment it
+returns. A sandbox still moving, or with a start pending, is waited on (a second start
+mid-transition answers 409), while one back at rest with nothing in flight after a short
 grace counts as a dropped start and is asked again, up to `DAYTONA_START_ATTEMPTS`. A start
 never honoured, or one that lands in a failed state, rejects with an error naming the sandbox
-and its state rather than returning as if it had started.
+and its state rather than returning as if it had started. A start that finds no free capacity
+queues at Daytona for a day by default; the adapter passes a deadline inside its own wait, so
+a start nobody is waiting for any more cannot come up and bill.
 
-**A create is confirmed the same way.** `createContainer` resolves only once the new sandbox
-reads `started`; the first command after it goes through the toolbox, which answers `404
-SANDBOX_NOT_FOUND` for a sandbox that is not running, so a create that went on from a build
-state failed its run naming a 404 instead of the build. A failed build, a sandbox that comes
-to rest without starting or vanishes, and a wait past `CREATE_WAIT_TIMEOUT_MS` each reject
-naming the sandbox, its last state and Daytona's `errorReason`, with nothing run in it. The
-bound is long because the first create from a new agent image waits while Daytona builds that
-image, which measured 7.6 to 8.3 minutes on the hosted fleet the day a release moved the
-image; the poll starts at half a second and backs off to five. The digest lookup, the pinned
+**A create is confirmed the same way.** `createContainer` waits for the image, then for the
+sandbox to be running and settled, each bounded by `CREATE_WAIT_TIMEOUT_SECONDS`. A failed
+build, a sandbox that comes to rest without starting or vanishes, and a wait that runs out
+each reject naming the sandbox, its last state and Daytona's reason, with nothing run in it.
+The bound is long because Daytona's previous platform took up to 8.3 minutes to build the
+agent image on the hosted fleet; v2 measured 35 seconds. The digest lookup, the pinned
 reference and the build text live in `@hezo/shared` (`image-ref.ts`), so a hosted control
 plane can render the same build text and have Daytona prepare the image before an instance
 asks for it.
 
-**A transient gateway failure is retried inside the client, not surfaced.** Daytona's front
-door answers a bare nginx `502 Bad Gateway` from time to time, and the first non-2xx used to
-be final at every call site — so one blip during a create settle (which polls twice a second
-for the length of a build), a resume, or a run's exec killed the whole operation, while the
-container sync, the one caller that did catch it, made the problem look cosmetic. Every
-non-streaming call now goes through a single attempt loop that owns the auth header, a
-**per-attempt** timeout (a shared signal is already counting down when the second attempt
-starts) and a bounded jittered backoff on `408/429/502/503/504` or a transport-level
-rejection. It deliberately does not interpret the result: "not ok" means something different
-at each endpoint, so the response is handed back and the caller raises its own named error on
-give-up, exactly as before there was a retry. An abort is never retried in either of its
-forms — a caller cancelling is a decision, and re-sending after a timeout would stack whole
-control timeouts past the deadline the waiter is measuring against.
+**A transient failure is retried inside the client, not surfaced.** Every non-streaming call
+goes through a single attempt loop that owns the auth header, a **per-attempt** timeout (a
+shared signal is already counting down when the second attempt starts) and a bounded jittered
+backoff on `408/429/502/503/504` or a transport-level rejection, waiting out a `Retry-After`
+where Daytona sends one. It deliberately does not interpret the result: "not ok" means
+something different at each endpoint, so the response is handed back and the caller raises its
+own named error. An abort is never retried in either of its forms - a caller cancelling is a
+decision, and re-sending after a timeout would stack whole control timeouts past the deadline
+the waiter is measuring against. What may be re-sent is decided by the method
+(`GET`/`HEAD`/`DELETE`); a `POST` opts in where its call site says why it is safe. The billable
+`POST /sandboxes` does, because it carries an `idempotency_key` and a repeat answers with the
+sandbox the first one made (pinned in the live suite). Starting a command never does: a
+request that landed would run it twice.
 
-What may be re-sent is decided by the method (`GET`/`HEAD`/`DELETE`), which keeps the
-billable `POST /sandbox` and the command-starting `POST …/exec` out by construction. One
-endpoint overrides that on measured behaviour: `executeStreaming`'s session create *is*
-retried, because the session id is minted on Hezo's side, so a re-send carries the same id —
-and the live API answers `409 CONFLICT` while leaving the session fully usable (its exec, log
-stream and command record all still work). The conflict is therefore the success case. That
-is worth having because the session create is the first call of the exec every agent run, git
-operation and chat turn goes through. Teardown rests on the mirror-image fact: a repeat
-`DELETE` of a session answers `404`, which is already the desired end state. Both are pinned
-in the live suite rather than assumed, since if either stops holding the retry has to go.
+**"Not found" has two meanings, and the envelope's `source` tells them apart.** The toolbox's
+own 404 is "no such file"; the proxy in front of it answers 404 for a sandbox that is gone,
+409 for one that is stopped and 502 for one on its way down, each with `source:
+DAYTONA_PROXY`. Only those become `ContainerUnreachableError`. A sandbox that has been
+deleted still reads 200 with status `deleted` for a while, which the client answers as null.
 
-**A gateway error page is not command output.** The log-follow stream is the one place a
-retry cannot help, because the failure is not an exception: a 502 carries a perfectly good
-HTML body, and the reader decoded it and handed it to the caller as the command's own stdout
-— `<html><head><title>502 Bad Gateway</title>` in an agent's run log — and then reported a
-clean exit, since the stream ends normally and the exit code comes from a separate call. The
-status is now checked before the body is touched, with a transient one feeding the reconnect
-counter that already exists rather than a second mechanism. The exit-code fetch is checked
-the same way: `json()` on an HTML page throws a bare `SyntaxError` naming neither the
-provider nor the status, and any shape that *did* parse would take the `?? 0` and report a
-failed command as a clean one.
+**A command is one process.** `POST /processes` starts it with an argv, a user, an env and a
+working directory, so nothing is rendered into a shell string. A command that is not streamed
+waits up to 15 seconds inside that request, which makes most of them one round trip. Output
+arrives as tagged frames, so stdout and stderr stay separate as they happen. A command given
+up on is ended in the sandbox, awaited, because it would otherwise go on working in a
+container the pool has handed to the next run - by its id, or by a per-command tag when the
+request was cut off before an id came back.
 
-Per-sandbox memory comes from Daytona's OTEL metrics endpoint as a windowed query rather
-than a live gauge; an absent or empty series reports as **null**, which the caller already
-treats as "no reading this tick" (reporting zero would read as a sandbox using no memory
-and defeat cap enforcement). There is no container log stream, and nothing useful in one:
-PID 1 is `sleep infinity`, so the content the UI shows is provisioning and lifecycle output
-Hezo produces itself.
+**Dropped output is a failure, never a gap.** Daytona keeps a bounded log per process and, for
+a reader that falls behind, skips ahead and says so in a `warning` event (measured: 40 MB
+written in under a second lost 16). That raises `ExecStreamLostError` rather than handing the
+stream parser a transcript with a hole in it.
 
-**Volumes are an object store, not a filesystem** - re-measured against the live API with a
+**Coming from v0.** Daytona v0 (`app.daytona.io`) and v2 are separate services with one
+account and one set of keys. An instance holds the old address in its argv, its config file or
+its database, and none of those is rewritten by an in-place upgrade, so `currentDaytonaApiUrl`
+translates that one host wherever an address enters. Any other address is the operator's own
+and is used as given; one that does not speak v2 fails the startup preflight. v2 cannot see a
+v0 sandbox, so the first reconcile would find every pool member gone and drop the rows, and
+with them the only record that a container holds unpushed commits. `postDaytonaV0ContainersNotice`
+runs before that: it drops the v0 rows itself and, in the same transaction, opens an HQ task
+naming each stranded project, repository, branch and container. Hezo does not delete anything
+on v0.
+
+**Volumes are an object store, not a filesystem** - measured on Daytona v0 with a
 volume-scoped key (`GET`/`POST /volumes` both 200, so the scopes are not the blocker they
 were once assumed to be), mounting one at `/mnt/vault` on a running sandbox:
 
@@ -2178,70 +2202,35 @@ This is what makes the whole-file bundle the only workable shape on a volume, an
 recovery vault does not use one (§ Agent runtime, Recovery bundles).
 
 **Measured end to end against the live API**, driving the real `DaytonaEngine` (not a fake)
-through provision, the exec triad, elevation, streaming, files, disk, suspend/resume, the
-marker kill and teardown. Four findings are worth carrying:
+through provision, the exec triad, elevation, streaming, files, disk, stop/start, the marker
+kill and teardown. What is worth carrying:
 
-- **Concurrent pool size on Daytona is bounded by the org's total *disk* quota, not by
-  Hezo's memory budget.** A create past the quota fails with `400 Total disk limit
-  exceeded`, and Hezo's admission check (`projectMemoryFitsBudget`) models memory only, so
-  on a disk-constrained account it will keep admitting runs the provider then refuses; the
-  failure surfaces as a provisioning error on the project, flagged by the error banner. What the
-  operator *can* do about it is the per-container disk allocation, which is now a setting
-  (`default_container_disk_gb`, default 5 GB) with a per-project override
-  (`projects.container_disk_gb`) rather than the flat 10 GB the adapter used to hardcode.
-  **A pinned default is a ceiling on both overrides** (`projectContainerFigure`): a project
-  may ask for less, a write above it answers 409 naming the deployer, and an override already
-  above it is held to it wherever the figure is read -
-  so `quota_disk_gb / allocation` is a number they control. The pool's recycle threshold is
-  derived from the same figure (`poolDiskCeilingBytes`) and recorded per member
-  (`container_pool_members.disk_ceiling_bytes`) at provision, so a container is always
-  judged against the disk it actually has rather than against whatever the setting says
-  later. `container_pool_members.memory_bytes` is the same fact for memory - see
-  § Container pool.
-- **The label index lags create by ~1-3 s.** A sandbox queried by label immediately after
-  `createContainer` is not returned; it appears within about three seconds. The orphan
-  reaper's direction of failure is therefore the safe one - a lagging sandbox is simply
-  absent from `owned`, so it is a *missed* reap caught on the next pass, never a wrongful
-  destroy (`reapOrphanedSandboxes` destroys `owned − live`, never `live − owned`).
-- **`containerStats` reads the sandbox's own cgroup, not the provider's telemetry API.**
-  That endpoint answers `403 Telemetry endpoints are disabled when Analytics API is
-  configured` on an ordinary account - an org configuration rather than a missing scope -
-  so memory-cap enforcement did not operate on this backend at all, and the provider's OOM
-  kill was the only thing bounding a run. It also reported whatever the collector had
-  named rather than the working set the Docker engine reports, so one threshold meant two
-  things depending on the backend. `buildMemoryUsageScript` + `parseCgroupMemory`
-  (`sandbox/proc-scripts.ts`) replace it over the ordinary exec transport, exactly as
-  `buildDiskUsageScript` already did for disk.
+- **What bounds a fleet on Daytona is a count of running sandboxes per plan** (100 on Starter,
+  5,000 on Team), not memory or disk. Stopped sandboxes do not count. A create past it waits in
+  Daytona's queue until the create deadline and then fails with Daytona's reason. Hezo's
+  admission check (`projectMemoryFitsBudget`) models memory only and knows nothing of it.
+- **The disk a project asks for is a setting** (`default_container_disk_gb`, default 5 GB) with
+  a per-project override (`projects.container_disk_gb`). **A pinned default is a ceiling on
+  both overrides** (`projectContainerFigure`): a project may ask for less, a write above it
+  answers 409 naming the deployer, and an override already above it is held to it wherever the
+  figure is read. The pool's recycle threshold is derived from the same figure
+  (`poolDiskCeilingBytes`) and recorded per member (`container_pool_members.disk_ceiling_bytes`)
+  at provision. On Daytona an ask below the 10 GB floor is allocated 10, and the member is still
+  judged against what was asked. `df` there counts only what was written on top of the image.
+  `container_pool_members.memory_bytes` is the same fact for memory - see § Container pool.
+- **A stopped sandbox costs storage and nothing else.** Its written disk is billed; its CPU and
+  memory are not, and it frees its place under the plan's limit.
+- **The label search trails a create and a delete briefly.** The orphan reaper's direction of
+  failure is therefore the safe one - a lagging sandbox is simply absent from `owned`, so it is
+  a *missed* reap caught on the next pass, never a wrongful destroy (`reapOrphanedSandboxes`
+  destroys `owned − live`, never `live − owned`).
 - **A digest-pinned `agent-base` is pullable anonymously**, so Daytona builds it with no
-  registry credential - the `buildInfo` Dockerfile is `FROM …@sha256:…` and nothing else.
+  registry credential - the Dockerfile is `FROM …@sha256:…` and nothing else.
 
-**The tunnel needs a network that permits WebSocket upgrades**, and driven end to end from
-one a whole agent run works on Daytona: run logs streaming over the WebSocket, suspend/resume
-preserving the filesystem, the pool serving concurrent runs one-per-container, the wall-clock
-kill leaving no marked process behind, and deleting the project destroying every sandbox it
-owned. Where upgrades are blocked none of that is reachable - a property of such a network,
-not of the adapter, since every HTTP path (control plane, exec, streaming logs, files) works
-through the same one.
-
-Two further quota facts were measured, and both bear on the pool:
-
-- **A *suspended* sandbox still holds its full memory and disk quota.** `planIdleShutdown`
-  keeps one suspended container per project on the reasoning that retention is nearly free.
-  It is not free here: stopping a sandbox releases nothing, so an idle project holds a whole
-  concurrency slot indefinitely, and on a tier allowing three sandboxes, three idle projects
-  consume the entire org quota and no run can start. Daytona's own refusal names the state
-  that *does* release it - **archive** - which Hezo never uses (`autoArchiveInterval` defaults
-  to 7 days and `archived` already maps to `exited`). **Known gap**: the suspend rung wants a
-  provider-side notion of "suspended" the adapter chooses, rather than one shape for both.
-- **Memory is a separate provider cap from disk, and binds first at this container size.** The
-  tier measured allowed 10 GiB total memory and 30 GiB total disk - three sandboxes either
-  way at 3 GiB/10 GiB each. Hezo's budget knows neither, so a budget set to 24 GB admits
-  twelve containers the provider refuses on the fourth. The workaround noted above (size the
-  budget against `quota_disk_gb / 10`) therefore needs to be the *minimum* of the disk and
-  memory derivations. Note the budget and the provider now agree on the **per-container**
-  figure at least: the caller states the project's ceiling and the Docker adapter alone adds
-  its cgroup headroom, so a managed sandbox is allocated exactly what the budget charges for
-  it (rounded up to the provider's whole-GB unit).
+**The tunnel needs a network that permits WebSocket upgrades** between the Hezo host and
+Daytona. Where upgrades are blocked no agent run is possible - a property of such a network, not
+of the adapter, since every HTTP path (control plane, exec, streaming logs, files) works through
+the same one.
 
 **Digest resolution** (`sandbox/image-ref.ts`) is the generic OCI registry manifest lookup
 that makes the pin possible: a HEAD on the manifest, exchanging a `WWW-Authenticate: Bearer`
@@ -2266,7 +2255,7 @@ rather than a port conflict.
 
 **`startRunTunnel` does not return until the endpoints work.** Opening the channel only
 *starts* the client; it is a process that still has to boot and bind three loopback ports, and
-on Daytona they appear ~1s later (the sandbox execs a shell, then `runuser`, then node). A run
+on Daytona they appear later still (the sandbox starts a shell, then node). A run
 hands those endpoints straight to the coding CLI, which dials them immediately - and a CLI that
 gets `ECONNREFUSED` on the MCP endpoint marks that server failed **for the whole session**
 rather than retrying, so the agent runs to completion with no Hezo tools and the run reads as
@@ -2437,42 +2426,25 @@ connects, the client binds its listeners, and no frame is ever delivered.
 real hijacked exec and asserts a request made *inside* the container reaches a host server,
 which is the claim no pipe-based or fake-engine test can make.
 
-**The byte channel a tunnel would ride on differs per backend - measured.** The plan for
-reaching Hezo from a remote container (one exec with stdin attached, carrying a multiplexed
-tunnel) assumed every backend has Docker's `AttachStdin`. Daytona does not: its exec ignores
-an `input`/`stdin`/`stdinData` field entirely, and a command that reads stdin sees immediate
-EOF. What it has instead is a **PTY session over WebSocket** -
-`POST /process/pty {id}` then `wss://…/process/pty/{id}/connect` with the bearer token -
-verified end to end as a real bidirectional byte channel (writes reach the shell, output
-comes back). The consequence for the seam is that the *transport* is per-backend while the
-framing and multiplexing above it stay shared - the plan's "one transport for both backends"
-holds for the protocol, not for the channel underneath it.
+**The byte channel a tunnel rides on differs per backend.** Docker's is the hijacked exec above.
+Daytona's is a process started with `stdin: "open"` and attached to over a WebSocket
+(`/processes/{id}/attach`). The *transport* is per-backend while the framing and multiplexing
+above it stay shared.
 
-**Four things on that channel would each desynchronise the framing on byte one**, and all four
-are absorbed in `openPty` (measured against the live API):
+**That socket merges stdout and stderr with nothing telling them apart**, which a framed protocol
+cannot survive, so `gatedChannelArgv` wraps the command: it sends stderr to a file in the
+sandbox, waits for one line on stdin, and then `exec`s the real command. The gate is what stops
+output written before the socket attached from being lost, and `openChannel` sends that newline
+once it is up. The stderr file is read back when the channel closes, which is exactly when it is
+wanted: the tunnel client writes nothing there unless it could not start. The process keeps no
+log (`keepLogs: "none"`), because a tunnel can carry gigabytes and nothing reads them back.
 
-1. the opening `{"status":"connected","type":"control"}` JSON frame, which is not shell output;
-2. the PTY's **echo of `stty raw -echo`** - sent to turn echo off, and echoed back because echo
-   is still on, so the decoder reads `stty` as a type and stream id and `raw ` as a
-   1918990112-byte length and the mux closes the channel before any payload exists;
-3. bash's **bracketed-paste sequences** (`ESC[?2004h` / `ESC[?2004l`), emitted around every
-   command it accepts **even with echo off** - so raw mode does not remove them;
-4. the shell **prompt** printed when the launched command exits.
-
-So the launch is folded into `openPty` as one line - `stty raw -echo`, print a per-session
-sentinel, then **`exec`** the command - and nothing reaches the caller until that sentinel.
-`exec` replaces the shell, which removes (3) and (4) structurally rather than filtering them.
-The sentinel is emitted from **two halves** (`printf '%s%s' 'a' 'b'`) so the still-echoed command
-line does not contain it: printed whole, the sync fires on the echoed copy and forwards the real
-one, moving the corruption one step later instead of removing it.
-
-**Closing the socket does not end the session or kill what runs on it** - measured: a process
-launched on a PTY was still listening after the WebSocket closed and the session still read
-`active`. Only `DELETE /process/pty/{id}` terminates it, so that is what `close()` does. On
-Docker the equivalent close kills the exec, so without it this leaks a process per channel on
-Daytona alone - and for the tunnel that is not cosmetic, since the client holds the run's three
-loopback ports and a pooled container serves many runs in sequence: the next run's client dies
-with `EADDRINUSE` and that run loses MCP, egress and the ssh-agent entirely.
+**Closing the socket does not end the process** - measured. Only `DELETE /processes/{id}` does,
+and it takes everything the process started with it, so that is what `close()` calls. On Docker
+the equivalent close kills the exec, so without it this leaks a process per channel on Daytona
+alone - and for the tunnel that is not cosmetic, since the client holds the run's three loopback
+ports and a pooled container serves many runs in sequence: the next run's client dies with
+`EADDRINUSE` and that run loses MCP, egress and the ssh-agent entirely.
 
 **That delete runs on the host's close path, so a server that dies first cannot perform it**,
 and two things now cover the gap rather than assuming it away. The port allocator
@@ -2487,12 +2459,12 @@ container legitimately carries several tunnels at once and they are indistinguis
 inside. It became reachable when containers started outliving the process (§ orphan sweep);
 before that a restart abandoned the container too, so the orphan went with it.
 
-**Above the transport, the framing layer syncs too, and the two are not redundant.** The
+**Above the transport, the framing layer syncs too.** The
 client emits a NUL-delimited `TUNNEL_PREAMBLE` before its first frame and the decoder
 discards everything up to it. That lives in the shared protocol rather than in an adapter
-deliberately: `openPty`'s sentinel removes noise that is specific to a PTY, while the
-preamble is a property of the protocol and holds on any transport - a channel that *is*
-clean (Docker's hijack) simply syncs on the first bytes it sends. It also carries a version, so an older in-container
+deliberately: it is a property of the protocol and holds on any transport, including one that
+opens with a shell's echo or prompt, while a channel that *is* clean simply syncs on the first
+bytes it sends. It also carries a version, so an older in-container
 client is refused by name instead of surfacing as an unknown frame type.
 
 **Readiness is a separate, single mechanism**, and it is not the preamble. The client emits
@@ -2504,21 +2476,11 @@ timeout. Opening the channel only *starts* the client, and a coding CLI that get
 than retrying - so returning early produced exactly the silent no-op run this exists to
 prevent.
 
-Raw mode is enough for the bytes themselves: measured, all 256 byte values survive a 64 KiB
-payload intact, NUL and XON/XOFF included, so nothing has to be escaped.
-
-**The message *size* is a different limit, and it is the adapter's to keep.** The far end of
-this WebSocket is a terminal, whose input queue is 4 KiB, and a larger single message closes
-the channel rather than being split. The framing layer's payload cap is 64 KiB on every
-backend, so a catalogue-sized reply crossing host-to-container killed the tunnel outright:
-measured, an agent run died ~150ms after Hezo answered `tools/list`, i.e. while the response
-was on its way back - the client kept its ports, the host's mux was gone, and the run spent
-its whole budget with a server it had been told was connected and no tools from it.
-`openPty` therefore splits every write to `PTY_MAX_SEND_BYTES` and paces it against the
-socket's `bufferedAmount`, with all writes serialised through one chain so a framed protocol
-cannot interleave. The split itself is `chunkPtyPayload` in `daytona/command.ts`, pure and
-unit-tested; the cap lives in the adapter because it is this provider's terminal, not a
-property of the framing.
+**Writes to a channel are paced by the adapter.** A framed protocol cannot tolerate two writes
+interleaving, and a WebSocket's `send` queues without bound. So on Daytona every write goes
+through one chain, in messages of at most 64 KiB, and waits while the socket holds more than 256
+KiB unsent. That wait has no ceiling, because the alternative is dropping bytes the framing layer
+has already counted; a long one is logged instead.
 
 **Both directions fail closed and stay bounded.** A throw anywhere in the mux's frame
 dispatch - not just in the decode - tears the tunnel down, because the alternative is worse
@@ -2528,15 +2490,11 @@ credit window in both directions; a stream starts at zero credit and the peer's 
 `WINDOW` is authoritative, since seeding a default *and* accepting the grant counts one
 allowance twice and ignores a host configured with a different window.
 
-**Network isolation is the provider's, not ours - measured.** Daytona interposes an Envoy
-proxy in front of all sandbox egress: a raw TCP connect to `169.254.169.254`, to an RFC1918
-address, and to a public address all succeed and all answer `server: envoy`, so there is no
-cloud metadata service behind link-local to reach and no other tenant behind the private
-ranges. Hezo therefore sets **no** `networkAllowList`. It could not express one in any case:
-the field is capped at **10 networks**, while "the public internet minus the private ranges"
-is 51 CIDRs, so an attempt to send it fails the create outright - which would have broken
-every remote run rather than hardening it. What protects a secret remains that the secret
-only ever exists on the Hezo side.
+**Network isolation is the provider's, not ours - measured.** From a v2 sandbox, connections to
+`169.254.169.254` and to addresses in `10/8`, `172.16/12`, `192.168/16` and `100.64/10` time out,
+while public addresses answer on any TCP port, SSH included. So there is no cloud metadata service
+to reach and no other tenant behind the private ranges, and Hezo sets no network policy of its own.
+What protects a secret remains that the secret only ever exists on the Hezo side.
 
 ### The container pool & memory budget
 
@@ -2591,7 +2549,7 @@ nothing ever asked a different question about them.
   ended stops costing a container until the next restart.
 
 **A container found stopped-but-present is a suspended member, not a lost one**, and this is
-the case a managed backend produces routinely: Daytona's `autoStopInterval` reclaims a sandbox
+the case a managed backend produces routinely: Daytona's idle timeout stops a sandbox
 that has seen no toolbox traffic for ten minutes, which is exactly what an idle pool member
 looks like. Hezo's own idle pass narrows the window but does not close it - the surplus pass
 retires a working project's idle members on their own clock (below), but a member inside that
@@ -2690,11 +2648,10 @@ and a fresh one be built.
   consequence was that the last container of a project which went quiet was held for ever, by
   design, with nothing able to end it. What that costs is invisible from inside the budget: a
   container is pinned to its project for life, so a dormant one is memory nobody else can
-  reach, and on a managed backend it holds **disk quota** - the constraint that actually
-  bounds the fleet there (§ Daytona), and the one `projectMemoryFitsBudget` does not model.
+  reach, and on a managed backend its disk is storage that is billed for as long as it exists.
   So `CONTAINER_DORMANT_RETIRE_MIN` disposes of it after a week of silence, which is long
   enough that a project pausing for a weekend keeps its warm start and short enough that a
-  retired project stops holding provider quota indefinitely. Work that reached no durable
+  retired project stops costing storage indefinitely. Work that reached no durable
   remote is excluded by the query, exactly as both planners exclude it, and so is the chat's
   pinned member; the clock is `last_released_at`, which `idx_container_pool_members_idle`
   already indexes. **This is the one pass that destroys rather than frees**, and it qualifies
@@ -3011,9 +2968,8 @@ file (which it then adopts, rather than minting - minting there would orphan tha
 live containers on its first boot after upgrading). It has to outlive the database because
 `--reset` renames `pgdata` aside: a DB-resident id was minted afresh on the next boot, every
 container the previous life created kept the *old* label, and the sweep - which queries the new
-one - could never see them again. On Daytona they then held their disk against the account
-quota indefinitely, and six of them is a 30 GB plan full, which surfaces as the *next* provision
-being refused rather than as anything pointing at the leak.
+one - could never see them again. On a managed backend they then stay in the account, billed for
+their disk, with nothing pointing at the leak.
 
 **The sweep also runs once during `reconcileOnStartup`, destroying on the first sighting.**
 Every other startup pass is DB-driven - it starts from a project row and looks outward - so a
@@ -3100,16 +3056,13 @@ attach socket on Docker - held open for the whole command, so it sits idle whene
 is thinking or waiting on a tool call, and both ends sever it: a gateway in front of the
 provider reaps idle connections, and Bun's own `fetch` enforces a ~5 minute idle timeout that
 per-request options cannot disable (`.dev/bun-issues.md`). **The wait for response headers is
-idle time too** - measured, Daytona withholds them until the command's first byte of output,
-so a CLI slow to start burns the budget before a single byte exists - which is why the `fetch`
-sits inside the retry rather than in front of it. Daytona's adapter reopens the stream and discards the bytes it already
-delivered, counted at line granularity so the skip can never cut a multi-byte character. That
-client-side skip is the only exact resume available: measured against the live API, the logs
-endpoint accepts `?offset`, `?from`, `?since`, `?tail` and a `Range:` header and **silently
-ignores every one**, and a reopened follow stream replays from the first byte - so a naive
-reconnect would double-count token usage and re-emit the final assistant message. Bounded,
-because each reconnect re-sends the whole log. When the reconnects are exhausted, or the log
-turns out to have been truncated under us, it raises `ExecStreamLostError` - which
+idle time too**, which is why the `fetch` sits inside the retry rather than in front of it. Daytona's adapter
+reopens the stream from the cursor of the last frame it delivered, which resumes exactly: nothing
+is replayed, so token usage is not counted twice and the final message is not emitted twice. The
+cursor moves only after a frame has been delivered, so a drop between the two cannot skip it. The
+stream also stays open past the command's own end for as long as anything it started still holds
+its output (measured), so once the command has exited the rest is read until it goes quiet. When the reconnects are exhausted, or the log
+turns out to have been cut short, it raises `ExecStreamLostError` - which
 `agent-runner` routes into the same bounded retry the orphan detector uses
 (`retryOrEscalateLostRun`), because the infrastructure losing a run is not the agent failing
 it.
@@ -3880,9 +3833,8 @@ service's network will carry, from `SANDBOX_AGENT_ENVIRONMENTS`
 (`services/sandbox/agent-environment.ts`) — a `Record<SandboxBackend, …>`, so adding a
 backend is a compile error until it states its egress. It exists because an agent cannot
 distinguish "this command is wrong" from "this container's egress will not carry that
-protocol" and has no way to find out: on Daytona `ssh` fails on every port (22 dropped; 443
-admits the connection then resets it once the payload is not TLS), which reads as the remote
-host refusing its key, so it retries. It sits beside `SHARED_INSTRUCTIONS` for the same
+protocol" and has no way to find out: where `ssh` is dropped on every port, it reads as the
+remote host refusing its key, so the agent retries. It sits beside `SHARED_INSTRUCTIONS` for the same
 reach — every agent, every run, including runtime hires — but is *resolved per run*, since
 the backend is an operator setting; the resolver reads the **stored** backend
 (`getStoredSandboxBackend`) rather than taking the engine, which is the same answer the
@@ -4195,11 +4147,8 @@ sweep above removes it, through the seam, on the next task run in that container
 `https://x-access-token:__HEZO_SECRET_<NAME>__@github.com/owner/repo.git`, where the
 credential is the GitHub connection's access-token secret as a **placeholder** the egress
 proxy substitutes at request time — so the red line holds and nothing decrypts a token into
-a run. It was SSH (`git@github.com:owner/repo.git`, later pinned to `ssh.github.com:443`),
-which cannot work on a managed sandbox at all: measured on Daytona, port 22 is dropped and
-443 admits the connection then resets it once the payload is not TLS
-(`kex_exchange_identification`, 20/20), and neither `domainAllowList` (matches TLS SNI,
-which SSH lacks) nor `networkAllowList` (GitHub's own CIDRs) lifts it. One transport
+a run. It is not SSH, because a managed sandbox may carry none at all (Daytona v0 dropped it on
+every port; v2 carries it). One transport
 everywhere rather than a per-backend branch, so dev and CI exercise what production runs.
 
 Git base64s a URL credential into `Authorization: Basic`, so `substituteRequest` decodes
@@ -4453,7 +4402,7 @@ store, and `sandbox/recovery.ts` is the seam between them.
 
 - **A bundle, not a mirror remote.** A managed backend's shared store is an object store
   (`mountpoint-s3`), and a bundle is one finished file — which is the only shape such a store
-  supports. Re-measured against a live Daytona volume (see the table below): `git init --bare`
+  supports. Measured against a live Daytona v0 volume (see the table above): `git init --bare`
   fails on it outright, so a mirror remote is not an option there at all.
 - **Built on local disk, moved as a finished file.** `git bundle create` seeks while writing and
   dies (`pack-objects died`) against anything that is not a real filesystem, so it writes to
@@ -4964,7 +4913,7 @@ login inside a throwaway container instead of pasting an auth file. `POST
 script allocates itself (`buildSubscriptionLoginScript` in `sandbox/proc-scripts.ts`), and
 registers a flow in `subscriptionLoginService`. The host polls the merged log through
 `SandboxFiles` — never a byte channel, because Docker's exec has no TTY and Daytona's
-redirects stderr to a file drained only on close, so a challenge printed there would strand
+redirects stderr to a file read back only on close, so a challenge printed there would strand
 the flow. `GET …/:flowId` returns the challenge (URL, and a one-time code where the flow has
 one), `POST …/:flowId/code` writes the operator's code to the CLI's stdin FIFO terminated by a
 **carriage return** and framed as a **bracketed paste** where the log shows the prompt has
@@ -8475,18 +8424,15 @@ under `CI`, and every container it creates is labelled `hezo.conformance` and sw
 way *in* as well as out so a crashed run does not leave a sandbox billing.
 
 Where a backend legitimately cannot answer something, the fixture declares it and the suite
-asserts the documented alternative instead of skipping. That has already paid: the live run
-established that Daytona's telemetry endpoint answers 403 on an ordinary account
-("Telemetry endpoints are disabled when Analytics API is configured"), so `containerStats`
-is null there - Hezo's stop-before-the-cap does not operate on that backend and the
-provider's own OOM handling applies, ending the one run that overran. The adapter latches
-that 403 and stops asking, because the caller is a 15s loop over every running project and
-the answer never changes; any other error is treated as transient and retried, so one
-network blip cannot silently disable memory enforcement on an account that supports it.
+asserts the documented alternative instead of skipping. `ownKernel` is the example: a backend
+whose sandbox is a whole virtual machine keeps its memory charge in a different file, and the
+suite reads it the way that backend's adapter does.
 
 Running the suites live has repeatedly been the only thing that could find a class of bug:
-the PTY message-size limit that killed the tunnel mid-`tools/list`, and the init-event MCP
-status whose `pending` a unit test would happily have asserted as a failure forever.
+a channel message-size limit that killed the tunnel mid-`tools/list`, a status that reads
+`running` and then goes back on it, a memory file that a virtual machine does not have, and the
+init-event MCP status whose `pending` a unit test would happily have asserted as a failure
+forever.
 
 All changes ship with tests that exercise functionality, preferring integration over
 heavily-mocked unit tests, and a green run keeps a quiet log (no stray `[error]`/`[warn]`).

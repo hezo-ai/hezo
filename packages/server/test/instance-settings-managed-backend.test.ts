@@ -27,7 +27,7 @@ describe('instance settings on a backend whose containers run elsewhere', () => 
 			docker: createStubDocker({ containerHostMemory: () => null }),
 			sandboxBackendInfo: {
 				backend: SandboxBackend.Daytona,
-				display: 'https://app.daytona.io/api',
+				display: 'https://api.daytona.com',
 			},
 		});
 		app = ctx.app;
@@ -85,6 +85,6 @@ describe('instance settings on a backend whose containers run elsewhere', () => 
 		expect(res.status).toBe(200);
 		const info = (await res.json()).data;
 		expect(info.backend).toBe(SandboxBackend.Daytona);
-		expect(info.display).toBe('https://app.daytona.io/api');
+		expect(info.display).toBe('https://api.daytona.com');
 	});
 });

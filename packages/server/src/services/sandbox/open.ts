@@ -8,6 +8,7 @@ import {
 	formatDockerPreflightMessage,
 } from '../docker-preflight';
 import { describeDockerSocket } from '../docker-socket';
+import { currentDaytonaApiUrl } from './daytona/api-url';
 import { DaytonaClient, DEFAULT_DAYTONA_API_URL } from './daytona/client';
 import { DaytonaEngine } from './daytona/engine';
 import { DockerNotInstalledError, SandboxBackendError } from './errors';
@@ -97,7 +98,14 @@ export async function openSandboxBackend(
 		return { engine, info };
 	}
 
-	const apiUrl = options.daytonaApiUrl || DEFAULT_DAYTONA_API_URL;
+	const configured = options.daytonaApiUrl || DEFAULT_DAYTONA_API_URL;
+	const apiUrl = currentDaytonaApiUrl(configured);
+	if (apiUrl !== configured) {
+		log.warn(
+			`${redactSandboxApiUrl(configured)} is Daytona v0, which is shutting down. Using ${apiUrl} ` +
+				'instead. Remove --daytona-api-url / containers.daytona.apiUrl, or set it to that address.',
+		);
+	}
 	const redacted = redactSandboxApiUrl(apiUrl);
 	if (!options.daytonaApiKey) {
 		// Caught before any network call: a missing key is a configuration
@@ -115,8 +123,8 @@ export async function openSandboxBackend(
 		() =>
 			`Cannot reach the configured Daytona API at ${redacted}.\n` +
 			'Check that the API key is valid and not expired, that it carries the sandbox ' +
-			'permission scopes, and that --daytona-api-url / containers.daytona.apiUrl points at the ' +
-			`right region.\n${KEY_RECOVERY_HINT}`,
+			'and image permission scopes, and that --daytona-api-url / containers.daytona.apiUrl, if ' +
+			`set, points at a Daytona v2 API.\n${KEY_RECOVERY_HINT}`,
 		'Daytona',
 	);
 

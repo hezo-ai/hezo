@@ -148,13 +148,27 @@ const UNLIMITED_MEMORY_DIGITS = 19;
  * the measurement's own property, which is why the guard lives in the shared
  * script rather than in one engine.
  *
+ * `ownKernel` is for a backend whose container is a whole virtual machine, and
+ * only the adapter can say so: from inside, that machine's cgroup root looks just
+ * like a shared host's. There the kernel offers no `memory.current` and no limit
+ * (measured), and the machine's total is the container's own, so the same charge
+ * is added up from the parts `memory.stat` gives.
+ *
  * Two whitespace-separated integers on success: total charge, then the inactive
  * file pages to discount from it. No output parses to null, which already means
  * "could not measure" to every caller - not zero, and it leaves the last reading
  * alone.
  */
-export function buildMemoryUsageScript(): string {
+export function buildMemoryUsageScript({ ownKernel = false } = {}): string {
 	const v2 = '/sys/fs/cgroup';
+	if (ownKernel) {
+		// `%.0f` because some awks clamp `%d` to 32 bits.
+		return (
+			`awk '$1=="anon" || $1=="file" || $1=="kernel" || $1=="sock" {use += $2} ` +
+			`$1=="inactive_file" {ina = $2} ` +
+			`END {if (use > 0) printf "%.0f %.0f\\n", use, ina}' ${v2}/memory.stat 2>/dev/null`
+		);
+	}
 	const v1 = '/sys/fs/cgroup/memory';
 	return (
 		`if [ -r ${v2}/memory.current ]; then ` +
@@ -195,9 +209,9 @@ const TUNNEL_CLIENT_ARGV1 = 'hezo-tunnel';
  * legitimately carries several at once (a run, a chat turn, a provisioning git
  * op), and they are indistinguishable from a stale one from inside.
  *
- * The stale ones exist because a Daytona PTY does not kill what runs on it when
- * its socket closes; only deleting the session does, and that delete runs on the
- * host's close path. A server killed mid-flight (any `ctrl-c` on a dev loop)
+ * The stale ones exist because closing the socket to a Daytona process does not
+ * end it; only deleting the process does, and that delete runs on the host's
+ * close path. A server killed mid-flight (any `ctrl-c` on a dev loop)
  * therefore abandons a client that goes on holding this container's three
  * loopback ports, and every later tunnel into that container dies on
  * `EADDRINUSE` having lost MCP, egress and ssh for the whole run.
@@ -385,11 +399,11 @@ export const LOGIN_EXIT_FILE = 'exit';
  * **The PTY is ours, never the transport's.** Two of the three CLIs are
  * full-screen TUIs that print nothing at all and hang forever on a pipe
  * (`claude setup-token` emits zero bytes and never exits without one), so a PTY
- * is required either way - and the two backends disagree about whether their
- * exec channel has one. Docker's is a raw pipe; Daytona's is a PTY that
- * redirects stderr to a file drained only when the channel closes, which would
- * deadlock a flow whose challenge went to stderr. Allocating it here makes the
- * flow behave identically on both, using only the exec triad and
+ * is required either way - and neither backend's exec channel has one. Docker's
+ * is a raw pipe; Daytona's is too, and redirects stderr to a file read back only
+ * when the channel closes, which would deadlock a flow whose challenge went to
+ * stderr. Allocating it here makes the flow behave identically on both, using
+ * only the exec triad and
  * {@link SandboxFiles} - the two seams that are the same on every backend by
  * rule.
  *

@@ -105,6 +105,12 @@ export interface LiveAdapterFixture {
 	 * chosen at all, in which case the elevation assertions are dropped.
 	 */
 	honoursExecUser: boolean;
+	/**
+	 * Whether each container is a virtual machine with a kernel to itself, so that
+	 * the machine's memory use is the container's. On a shared kernel the same
+	 * reading would be the host's.
+	 */
+	ownKernel: boolean;
 	/** The non-root user execs run as when not elevated. */
 	runUser: string;
 	/**

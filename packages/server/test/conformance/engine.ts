@@ -219,7 +219,7 @@ export function describeEngineConformance(
 		 */
 		it('measures memory from the cgroup, agreeing with the engine’s own reading', async () => {
 			const exec = await engine.execCreate(containerId, {
-				Cmd: ['sh', '-c', buildMemoryUsageScript()],
+				Cmd: ['sh', '-c', buildMemoryUsageScript({ ownKernel: fixture.ownKernel })],
 				User: 'root',
 				AttachStdout: true,
 				AttachStderr: true,

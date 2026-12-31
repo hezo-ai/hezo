@@ -10,12 +10,8 @@
  * mount; there is no bind mount here, so they resolve inside the sandbox through
  * the provider's own file transport.
  *
- * Every endpoint below was measured against the live API, and two results are
- * not what the obvious reading of the spec gives: `files/folder` answers **201**
- * rather than 200, and `files/find` matches file *content* rather than names, so
- * `findByName` walks the directory listing exactly as the host implementation
- * walks the filesystem instead of using an endpoint that looks right and
- * silently returns nothing.
+ * `findByName` walks the directory listing, exactly as the host implementation
+ * walks the filesystem: the API's own `files/find` matches file *content*.
  *
  * **Modes are applied, not assumed.** An upload lands `0644` owned by root
  * whatever the caller asked for, so the mode contract - `0600` on a credential,
@@ -33,7 +29,6 @@ import {
 	type NameMatch,
 	type SandboxFiles,
 } from '../files';
-import { shellQuote } from '../proc-scripts';
 import type { DaytonaApi, DaytonaSandbox } from './client';
 
 const log = logger.child('daytona-files');
@@ -78,20 +73,20 @@ export function daytonaSandboxFiles(
 	const abs = (relPath: string) => resolveWithin(containerRoot, relPath);
 
 	/**
-	 * Create a directory and every missing parent.
+	 * Create a directory and every missing parent, each with `mode`.
 	 *
-	 * The API has no recursive flag, and a folder whose parent is missing fails
-	 * without saying so, so the chain is walked from the top. Creating a
-	 * directory that already exists is not an error here, which is what makes
-	 * this safe to call on every write.
+	 * Looks upward for the first directory that exists and creates only what is
+	 * below it. The API creates missing parents itself, but gives `mode` to the
+	 * last one alone, and creating a directory that is already there resets its
+	 * mode (both measured) - on `/workspace` that would lock the run user out.
 	 */
 	const mkdirp = async (absDir: string, mode: number): Promise<void> => {
-		const segments = absDir.split('/').filter(Boolean);
-		let current = '';
-		for (const segment of segments) {
-			current = `${current}/${segment}`;
-			await api.createFolder(sandbox, current, mode);
+		const missing: string[] = [];
+		for (let dir = absDir; dir !== '/'; dir = parentOf(dir)) {
+			if ((await api.statFile(sandbox, dir)) !== null) break;
+			missing.push(dir);
 		}
+		for (const dir of missing.reverse()) await api.createFolder(sandbox, dir, mode);
 	};
 
 	const walk = async (
@@ -174,22 +169,24 @@ export function daytonaSandboxFiles(
 			// `tail -c` through an exec rather than the toolbox download: the reason
 			// for asking is that the file is too large to move.
 			const target = abs(relPath);
-			const res = await api.execute(sandbox, `tail -c ${maxBytes} ${shellQuote(target)}`);
+			const res = await api.execute(sandbox, { argv: ['tail', '-c', String(maxBytes), target] });
 			if (res.exitCode !== 0) return '';
 			// Short of the budget means the whole file came back, so there is no
 			// partial first line to drop.
-			return Buffer.byteLength(res.output, 'utf8') < maxBytes
-				? res.output
-				: dropPartialFirstLine(res.output);
+			return Buffer.byteLength(res.stdout, 'utf8') < maxBytes
+				? res.stdout
+				: dropPartialFirstLine(res.stdout);
 		},
 
 		async readHead(relPath, maxBytes) {
 			// `head -c` for the same reason `readTail` uses `tail -c`.
-			const res = await api.execute(sandbox, `head -c ${maxBytes} ${shellQuote(abs(relPath))}`);
+			const res = await api.execute(sandbox, {
+				argv: ['head', '-c', String(maxBytes), abs(relPath)],
+			});
 			if (res.exitCode !== 0) return '';
-			return Buffer.byteLength(res.output, 'utf8') < maxBytes
-				? res.output
-				: dropPartialLastLine(res.output);
+			return Buffer.byteLength(res.stdout, 'utf8') < maxBytes
+				? res.stdout
+				: dropPartialLastLine(res.stdout);
 		},
 
 		async write(relPath, contents, opts = {}) {

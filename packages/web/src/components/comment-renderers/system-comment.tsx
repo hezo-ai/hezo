@@ -17,6 +17,7 @@ import type {
 	SystemBudgetPausedContent,
 	SystemContent,
 	SystemCredentialModelContent,
+	SystemDaytonaV0WorkContent,
 	SystemDescriptionChangeContent,
 	SystemHandoffLimitContent,
 	SystemParentChangeContent,
@@ -69,6 +70,9 @@ function isBudgetConversion(c: SystemContent): c is SystemBudgetConversionConten
 }
 function isCredentialModel(c: SystemContent): c is SystemCredentialModelContent {
 	return c.kind === 'default_model_backfill' || c.kind === 'credential_model_unlisted';
+}
+function isDaytonaV0Work(c: SystemContent): c is SystemDaytonaV0WorkContent {
+	return c.kind === 'daytona_v0_work';
 }
 function isRepoDesignated(c: SystemContent): c is SystemRepoDesignatedContent {
 	return c.kind === 'repo_designated';
@@ -138,6 +142,9 @@ export function SystemComment({ comment, projectId }: Props) {
 
 	if (content && isCredentialModel(content)) {
 		return <CredentialModelBody content={content} timestamp={timestamp} />;
+	}
+	if (content && isDaytonaV0Work(content)) {
+		return <DaytonaV0WorkBody content={content} timestamp={timestamp} />;
 	}
 
 	if (content && isRepoDesignated(content)) {
@@ -753,6 +760,32 @@ function CredentialModelBody({
 									name: c.label,
 									provider: c.provider,
 								})}
+					</li>
+				))}
+			</ul>
+			{timestamp}
+		</div>
+	);
+}
+
+/** Each v0 container an upgrade left behind with the only copy of some work. */
+function DaytonaV0WorkBody({
+	content,
+	timestamp,
+}: {
+	content: SystemDaytonaV0WorkContent;
+	timestamp: React.ReactNode;
+}) {
+	const { t } = useI18n();
+	const branches = Array.isArray(content.branches) ? content.branches : [];
+	return (
+		<div className="flex flex-col gap-1 leading-[22px]" data-testid="daytona-v0-work-comment">
+			<span className="text-xs text-text-2">{t('comment.daytonaV0Work')}</span>
+			<ul className="ml-4 list-disc text-xs text-text-2 break-words">
+				{branches.map((b) => (
+					<li key={`${b.container_id}-${b.repo}-${b.branch}`}>
+						{b.project}
+						{b.branch ? `: ${b.repo} ${b.branch}` : null} <code>{b.container_id}</code>
 					</li>
 				))}
 			</ul>

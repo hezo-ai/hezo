@@ -33,6 +33,13 @@ export interface SandboxAgentEnvironment {
 	egress: string[];
 }
 
+/** How credentialed traffic leaves a container. The same on every backend, so it is stated once. */
+const CREDENTIALED_EGRESS =
+	"Requests to hosts your credentials and connectors are scoped to pass through Hezo's " +
+	'egress proxy, which is what substitutes `__HEZO_SECRET_<NAME>__` placeholders; ' +
+	'everything else connects direct. A request that reaches a credentialed host without ' +
+	'the proxy carries the unsubstituted placeholder and simply fails upstream.';
+
 export const SANDBOX_AGENT_ENVIRONMENTS: Record<SandboxBackend, SandboxAgentEnvironment> = {
 	[Backend.Docker]: {
 		label: 'local Docker (or a Docker-compatible runtime)',
@@ -40,29 +47,16 @@ export const SANDBOX_AGENT_ENVIRONMENTS: Record<SandboxBackend, SandboxAgentEnvi
 		egress: [
 			'Outbound network is whatever that machine allows, so it is usually unrestricted - ' +
 				'HTTPS, SSH, and other TCP protocols all work unless the operator has a firewall of their own.',
-			"Requests to hosts your credentials and connectors are scoped to pass through Hezo's " +
-				'egress proxy, which is what substitutes `__HEZO_SECRET_<NAME>__` placeholders; ' +
-				'everything else connects direct. A request that reaches a credentialed host without ' +
-				'the proxy carries the unsubstituted placeholder and simply fails upstream.',
+			CREDENTIALED_EGRESS,
 		],
 	},
 	[Backend.Daytona]: {
 		label: 'Daytona',
 		location: "Your container is a managed sandbox on Daytona's machines, not on the operator's.",
 		egress: [
-			'**Raw TCP protocols are blocked, including SSH.** `ssh` fails on every port: port 22 is ' +
-				'dropped (you see a connect timeout) and port 443 accepts the connection and then ' +
-				'resets it (`kex_exchange_identification: read: Connection reset by peer`). This is ' +
-				"Daytona's egress filter, not the remote host refusing you - retrying, changing keys " +
-				'or changing ports will not help.',
-			'So do not plan to `ssh` into a remote server from here, and do not use an ssh:// or ' +
-				'`git@host:` git remote. Reach for the HTTPS equivalent: a provider REST API, an MCP ' +
-				'connector, or an https:// git remote.',
-			'HTTPS works, to common developer hosts (GitHub, package registries and similar). A host ' +
-				'outside that set is refused mid-connection, which looks like `curl: (35) Recv failure: ' +
-				'Connection reset by peer` - report it rather than working around it.',
-			'Other non-TLS protocols on any port behave like SSH: the connection is admitted and then ' +
-				'reset once the traffic turns out not to be TLS.',
+			"Outbound network is open: HTTPS, SSH, and other TCP protocols all work unless the account's " +
+				'owner has restricted it.',
+			CREDENTIALED_EGRESS,
 		],
 	},
 };

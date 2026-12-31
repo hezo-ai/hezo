@@ -207,9 +207,9 @@ export interface ContainerProcessInfo {
  *
  * This is the tunnel's transport, and it is the one place the backends differ
  * in kind rather than in detail: Docker hijacks its exec socket, while a
- * provider may offer only a PTY over a WebSocket. Each renders this shape its
- * own way; the framing and multiplexing above it are shared
- * (`sandbox/tunnel/`), so the network stack still has one shape.
+ * provider may offer only a WebSocket. Each renders this shape its own way; the
+ * framing and multiplexing above it are shared (`sandbox/tunnel/`), so the
+ * network stack still has one shape.
  */
 export interface ContainerByteChannel {
 	write(data: Uint8Array): void;

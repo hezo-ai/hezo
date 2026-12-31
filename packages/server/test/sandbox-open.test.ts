@@ -49,11 +49,28 @@ describe('openSandboxBackend selection', () => {
 		const { engine, info } = await openSandboxBackend({
 			backend: 'daytona',
 			daytonaApiKey: 'dtn_test',
-			daytonaApiUrl: 'https://app.daytona.io/api',
+			daytonaApiUrl: 'https://api.daytona.com',
 			...NO_RETRY,
 		});
 		expect(engine).toBeInstanceOf(DaytonaEngine);
 		expect(info.backend).toBe('daytona');
+	});
+
+	it.each([
+		// The address every instance set up before v2 may still hold, in a launch
+		// command, a config file or the database. An upgrade rewrites none of them.
+		['https://app.daytona.io/api', 'https://api.daytona.com'],
+		// Anything else is the operator's own and is used as it is.
+		['https://daytona.internal.example/api', 'https://daytona.internal.example/api'],
+	])('opens %s at %s', async (configured, used) => {
+		vi.spyOn(DaytonaClient.prototype, 'ping').mockResolvedValue(true);
+		const { info } = await openSandboxBackend({
+			backend: 'daytona',
+			daytonaApiKey: 'dtn_test',
+			daytonaApiUrl: configured,
+			...NO_RETRY,
+		});
+		expect(info.display).toBe(used);
 	});
 });
 
@@ -131,7 +148,7 @@ describe('openSandboxBackend is fatal, never degraded', () => {
 		const err = await openSandboxBackend({
 			backend: 'daytona',
 			daytonaApiKey: key,
-			daytonaApiUrl: 'https://app.daytona.io/api',
+			daytonaApiUrl: 'https://api.daytona.com',
 			...NO_RETRY,
 		}).catch((e) => e);
 		expect(err.message).not.toContain(key);
@@ -234,7 +251,7 @@ describe('openSandboxBackend preflights Docker', () => {
 
 describe('redactSandboxApiUrl', () => {
 	it('keeps the endpoint identifiable', () => {
-		expect(redactSandboxApiUrl('https://app.daytona.io/api')).toBe('https://app.daytona.io/api');
+		expect(redactSandboxApiUrl('https://api.daytona.com')).toBe('https://api.daytona.com');
 	});
 
 	it('drops userinfo and query, either of which could carry a credential', () => {

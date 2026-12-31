@@ -740,7 +740,7 @@ export function resolveConfig(
 		)
 		.option(
 			'--daytona-api-url <url>',
-			'Daytona API base URL, for a regional or self-hosted endpoint. Defaults to the public API.',
+			'Daytona API base URL, for a Daytona v2 API at another address. Defaults to the public API.',
 		)
 		.option(
 			'--master-key <phrase>',

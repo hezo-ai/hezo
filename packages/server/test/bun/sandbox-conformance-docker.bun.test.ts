@@ -71,6 +71,7 @@ if (reason) {
 		// the measurement would be the host partition's.
 		reportsDiskUsage: true,
 		honoursExecUser: true,
+		ownKernel: false,
 		runUser: 'node',
 		// The same opt-in the Daytona fixture takes, wired here too so the agent-CLI
 		// suite is not a Daytona-only assertion - a suite one backend ever runs

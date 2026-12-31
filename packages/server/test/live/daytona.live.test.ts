@@ -6,12 +6,9 @@
  * runs only through `bun run test:daytona` with a key supplied.
  *
  * It exists because the unit suites cannot answer the question that matters
- * here. They drive a fake API and pin the request shapes Hezo sends; every
- * non-obvious behaviour the adapter encodes was measured against the live API
- * and several contradicted the documentation (no `image` field on create, a
- * build cache keyed on Dockerfile *text*, `stdout`/`stderr` present but always
- * null, a per-exec `user` accepted and ignored). Nothing in a fake notices when
- * one of those changes; this does.
+ * here. They drive a fake API and pin the request shapes Hezo sends, while much
+ * of what the adapter encodes was measured against the live one because no
+ * documentation states it. Nothing in a fake notices when that changes; this does.
  *
  * The suites are the same ones Docker runs in CI - see `test/conformance/`. That
  * is the point: a divergence shows up as a shared assertion failing on one
@@ -47,8 +44,6 @@ if (!apiKey) {
 	const fixture: LiveAdapterFixture = {
 		name: 'Daytona',
 		engine: new DaytonaEngine(client),
-		// A digest, not a tag: Daytona keys its build cache on the Dockerfile text,
-		// so a tag is byte-identical forever and would serve a stale snapshot.
 		image: process.env.HEZO_CONFORMANCE_IMAGE || 'ghcr.io/hezo-ai/agent-base:latest',
 		memoryBytes: 2 * 1024 ** 3,
 		workRoot: '/workspace/conformance',
@@ -57,10 +52,8 @@ if (!apiKey) {
 		// partition - which is what makes the pool's disk-ceiling rung mean
 		// something here.
 		reportsDiskUsage: true,
-		// The API accepts a per-exec `user` and silently ignores it, so the adapter
-		// renders a non-root user as `runuser -u <user> --`. From a caller's point
-		// of view the identity is still honoured, which is what this asserts.
 		honoursExecUser: true,
+		ownKernel: true,
 		runUser: 'node',
 		modelProviders,
 	};

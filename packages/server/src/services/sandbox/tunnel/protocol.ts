@@ -18,7 +18,7 @@
  * This module is only the wire format. It is deliberately free of any transport
  * and any IO so it can be tested exhaustively, and so the *same* framing rides
  * whichever byte channel a backend offers - Docker's exec attach, a provider's
- * PTY WebSocket - which is what stops the network stack having two shapes.
+ * WebSocket - which is what stops the network stack having two shapes.
  */
 
 /**
@@ -72,7 +72,7 @@ export enum FrameType {
  * is - it carries the command's stdout and nothing else - but a provider may
  * only offer a PTY, and a PTY is attached to a shell: it echoes what was typed
  * into it, emits bracketed-paste escapes, and prints a prompt. Measured on
- * Daytona, 97 bytes of `stty raw -echo\r\n\e[?2004l\r\e[?2004hroot@…:/workspace# `
+ * Daytona v0, 97 bytes of `stty raw -echo\r\n\e[?2004l\r\e[?2004hroot@…:/workspace# `
  * arrive ahead of the first real frame. Fed to the decoder those parse as a
  * frame header - "raw " read as a length field yields 1918990112 - so the
  * tunnel tore itself down before carrying a single byte.

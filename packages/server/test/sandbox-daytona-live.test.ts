@@ -5,9 +5,9 @@
  * the adapter's own logic (command rendering, state mapping, exit-code
  * propagation) but says nothing about whether the provider still behaves the way
  * it did when the adapter was written. Several of the facts this adapter encodes
- * contradicted Daytona's own documentation - there is no `image` field on create,
- * `stdout`/`stderr` come back merged, a per-exec `user` is accepted and silently
- * ignored - so the only way to know they still hold is to ask the real API.
+ * are nowhere in Daytona's own documentation - a log stream that outlives its
+ * command, the envelope that tells a stopped sandbox from a missing file - so the
+ * only way to know they still hold is to ask the real API.
  *
  * **Opt-in and self-skipping.** It needs a real key and creates a billable
  * sandbox, so it cannot run in CI. Run it by hand before shipping a change to
@@ -19,7 +19,8 @@
  * moved, not just the expectation that broke.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DaytonaClient } from '../src/services/sandbox/daytona/client';
+import { DaytonaClient, DEFAULT_DAYTONA_API_URL } from '../src/services/sandbox/daytona/client';
+import { ContainerUnreachableError } from '../src/services/sandbox/errors';
 import { dockerSandboxHandle } from '../src/services/sandbox/handle';
 import { openSandboxBackend } from '../src/services/sandbox/open';
 import { INSTANCE_LABEL, reapOrphanedContainers } from '../src/services/sandbox/orphan-reaper';
@@ -98,8 +99,7 @@ describe.skipIf(!apiKey)('Daytona adapter — live API', () => {
 		'propagates a non-zero exit code and separates stdout from stderr',
 		async () => {
 			// The split is load-bearing: the stream-json parser routes on it, and the
-			// git execs parse stdout for shas. Daytona merges the two on the wire, so
-			// this is really testing the adapter's stderr-to-file recovery.
+			// git execs parse stdout for shas.
 			const handle = dockerSandboxHandle(engine, containerId, RUN_USER);
 			const chunks: ExecLogChunk[] = [];
 			const outcome = await handle.exec({
@@ -123,11 +123,9 @@ describe.skipIf(!apiKey)('Daytona adapter — live API', () => {
 	);
 
 	it(
-		'renders elevation as a flag, deprivileging for an unelevated exec',
+		'runs each exec as the user it names',
 		async () => {
-			// The inverse of Docker: Daytona execs as root, so it is deprivileging that
-			// has to be rendered. Had this shipped the other way round, every agent exec
-			// would have run as root and left root-owned files in the worktree.
+			// An agent exec run as root would leave root-owned files in the worktree.
 			expect((await runAs(['id', '-un'], 'root')).stdout.trim()).toBe('root');
 			expect((await runAs(['id', '-un'], 'node')).stdout.trim()).toBe('node');
 		},
@@ -183,6 +181,8 @@ describe.skipIf(!apiKey)('Daytona adapter — live API', () => {
 			const stopped = await engine.inspectContainer(containerId);
 			expect(stopped).not.toBeNull();
 			expect(stopped?.State.Running).toBe(false);
+			// The pool retries a run on this error and burns it on any other.
+			await expect(runAs(['true'])).rejects.toBeInstanceOf(ContainerUnreachableError);
 
 			await engine.startContainer(containerId);
 			const resumed = await engine.inspectContainer(containerId);
@@ -252,68 +252,61 @@ describe.skipIf(!apiKey)('Daytona adapter — live API', () => {
 	});
 
 	it(
-		'answers a duplicate session create with a usable 409, and a repeat delete with 404',
+		'ends a streamed command at its exit, though a service it started holds its output',
 		async () => {
-			// The measurement the transient-retry policy rests on, kept here because
-			// it is a claim about the provider and nothing else can notice it moving.
-			//
-			// `executeStreaming` re-sends its session create on a gateway failure -
-			// the only POST in the client that is retried - and that is safe solely
-			// because the session id is minted on this side, so the re-send carries
-			// the same id. Two things have to hold for that: the duplicate has to be
-			// *recognised* rather than silently opening a second shell, and the
-			// session has to still work afterwards, since the retry's whole point is
-			// that the exec then proceeds on it. If either stops being true, the
-			// retry must go, so this failing is a signal to change the client - not
-			// a test to relax.
-			//
-			// The delete is the same argument for teardown: a re-sent delete that had
-			// already landed must not read as a failed teardown.
+			// The log stream stays open for as long as anything holds the command's
+			// output. A run that waited for it would never end once an agent had
+			// started a dev server.
+			const chunks: string[] = [];
+			const execId = await engine.execCreate(containerId, {
+				Cmd: ['sh', '-c', 'sleep 120 & echo $! > /tmp/service.pid; echo started'],
+				User: 'root',
+				AttachStdout: true,
+				AttachStderr: true,
+			});
+			const startedAt = Date.now();
+			await engine.execStart(execId, { onChunk: (c) => void chunks.push(c.text) });
+			expect(Date.now() - startedAt).toBeLessThan(30_000);
+			expect(chunks.join('')).toBe('started\n');
+			expect((await engine.execInspect(execId)).ExitCode).toBe(0);
+			// And the service is still up: only a command given up on is ended.
+			const alive = await runAs(['sh', '-c', 'kill -0 $(cat /tmp/service.pid) && echo up']);
+			expect(alive.stdout.trim()).toBe('up');
+		},
+		TIMEOUT,
+	);
+
+	it(
+		'extends the lifetime, and answers a repeated create with the sandbox it already made',
+		async () => {
+			// Two claims the client rests on and nothing else can notice moving: a pool
+			// container outlives its first day, and a create re-sent after a gateway
+			// failure does not leave a second sandbox billing.
 			const client = new DaytonaClient(apiKey as string, process.env.HEZO_DAYTONA_API_URL);
-			const record = await client.getSandbox(containerId);
-			expect(record).not.toBeNull();
-			const base = `${record?.toolboxProxyUrl}/${containerId}`;
-			const auth = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
-			const sessionId = `hezo-live-${Math.random().toString(36).slice(2, 10)}`;
-			const post = (path: string, body?: unknown) =>
-				fetch(`${base}${path}`, {
+			const before = (await client.getSandbox(containerId))?.lifetimeEndsAt as number;
+			const lifecycle = { lifetimeSeconds: 86_400, idleSeconds: 600 };
+			expect(await client.renewLifetime(containerId, lifecycle)).toBeGreaterThan(before);
+
+			const image = await client.ensureImage('FROM alpine:3.20\n');
+			for (let ready = image; ready.status !== 'ready'; )
+				ready = await client.waitForImage(image.id);
+			const create = async () => {
+				const res = await fetch(`${DEFAULT_DAYTONA_API_URL}/sandboxes`, {
 					method: 'POST',
-					headers: auth,
-					body: body === undefined ? undefined : JSON.stringify(body),
+					headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						image: image.id,
+						cpu: 1,
+						labels: { [INSTANCE_LABEL]: `${instanceId}-repeat` },
+						idempotency_key: instanceId,
+					}),
 				});
-
-			expect((await post('/process/session', { sessionId })).status).toBe(201);
-
-			const duplicate = await post('/process/session', { sessionId });
-			expect(duplicate.status).toBe(409);
-			expect(await duplicate.text()).toContain('already exists');
-
-			// Usable after the conflict - the exec, its log stream and its command
-			// record all still answer for this session.
-			const started = await post(`/process/session/${sessionId}/exec`, {
-				command: `sh -c 'echo still-usable; exit 7'`,
-				runAsync: true,
-			});
-			const { cmdId } = (await started.json()) as { cmdId: string };
-			const logs = await fetch(
-				`${base}/process/session/${sessionId}/command/${cmdId}/logs?follow=true`,
-				{ headers: { Authorization: `Bearer ${apiKey}` } },
-			);
-			expect(await logs.text()).toContain('still-usable');
-			// Final by the time the follow stream closes, which is what lets
-			// `executeStreaming` read it in one request rather than polling.
-			const info = await fetch(`${base}/process/session/${sessionId}/command/${cmdId}`, {
-				headers: { Authorization: `Bearer ${apiKey}` },
-			});
-			expect(((await info.json()) as { exitCode?: number }).exitCode).toBe(7);
-
-			const del = (n: number) =>
-				fetch(`${base}/process/session/${sessionId}`, {
-					method: 'DELETE',
-					headers: { Authorization: `Bearer ${apiKey}` },
-				}).then((r) => [n, r.status] as const);
-			expect(await del(1)).toEqual([1, 204]);
-			expect(await del(2)).toEqual([2, 404]);
+				return ((await res.json()) as { id: string }).id;
+			};
+			const first = await create();
+			const second = await create();
+			await Promise.all([client.destroy(first), client.destroy(second)]);
+			expect(second).toBe(first);
 		},
 		TIMEOUT,
 	);

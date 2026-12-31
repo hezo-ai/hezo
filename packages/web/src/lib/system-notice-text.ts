@@ -4,6 +4,7 @@ import type {
 	SystemBudgetPausedContent,
 	SystemContent,
 	SystemCredentialModelContent,
+	SystemDaytonaV0WorkContent,
 	SystemHandoffLimitContent,
 	SystemRunSizeStopContent,
 	SystemTaskTokenCeilingContent,
@@ -79,6 +80,7 @@ type NoticeContent = {
 	budget_conversion: SystemBudgetConversionContent;
 	default_model_backfill: SystemCredentialModelContent;
 	credential_model_unlisted: SystemCredentialModelContent;
+	daytona_v0_work: SystemDaytonaV0WorkContent;
 };
 
 /** The opening sentence of a credential-model notice, by its kind. */
@@ -157,6 +159,7 @@ const NOTICE_PARTS: {
 		vars: {},
 		agentSlugs: [],
 	}),
+	daytona_v0_work: () => ({ key: 'comment.daytonaV0Work', vars: {}, agentSlugs: [] }),
 };
 
 /**

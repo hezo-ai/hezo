@@ -8,6 +8,12 @@ provider price was read from that provider's own pricing page at the date
 above and **will drift** — both Scaleway and Hetzner raised prices in June
 2026 — so re-check before acting on any figure here.
 
+**Since 2026-12-31 the adapter runs on Daytona v2, and the figures below are v0's.**
+What changed: CPU is $0.101 per core-hour, which is $0.0505/vCPU-hr, so a running
+container costs $0.0002 an hour more; every sandbox has at least 10 GB of disk, billed
+for the data on it; there is no free archived state; and an exec channel is one
+WebSocket with no terminal. None of it moves the verdict.
+
 **Verdict up front:** nothing in the managed AI-sandbox category is
 dramatically cheaper at equal API fit. Morph Cloud (-40%) and Freestyle
 (-20%) are the only genuine savings; E2B and Blaxel price identically to

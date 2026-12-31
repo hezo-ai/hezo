@@ -96,7 +96,7 @@ Nested keys are written in dot form below: `database.url` means
 |---|---|---|---|
 | `containers.backend` | `--sandbox-backend <name>` | `docker` | Where agent containers run on a **new** instance: `docker` (the local daemon) or `daytona` (a [managed sandbox service](#running-agent-containers-on-a-managed-sandbox-service)). Once set in Settings -> Containers, the stored choice wins and this is ignored. Selecting a managed backend Hezo cannot reach is fatal at startup - it never falls back to local Docker. |
 | `containers.daytona.apiKey` | `--daytona-api-key <key>` | - | Daytona API key. Required when the backend is `daytona`. Used only by Hezo itself to reach the provider - it is never placed inside an agent container. |
-| `containers.daytona.apiUrl` | `--daytona-api-url <url>` | Daytona's public API | Daytona API base URL, for a regional or self-hosted endpoint. |
+| `containers.daytona.apiUrl` | `--daytona-api-url <url>` | Daytona's public API | Daytona API base URL. Set it only if you reach the Daytona v2 API at another address. |
 | `containers.dockerSocket` | `--docker-socket <path>` | auto | Path to the container runtime's Unix socket. By default Hezo finds it: `DOCKER_HOST`, then the docker CLI's current context, then the well-known path for each supported runtime (Docker Engine/Desktop, Colima, Rancher Desktop, OrbStack, Lima, rootless Docker). Set it only when the daemon listens somewhere none of those cover. Unix sockets only - `tcp://` and `npipe://` are not supported. See [Container runtimes](/docs/deployment/container-runtimes). |
 | `containers.dockerRequestTimeoutMs` | - | `10000` | Ceiling on a single call to the Docker daemon, so a wedged one cannot stall the container-sync loop. Raise it for a slow host. |
 | `containers.keepOld` | `--keep-old-containers` | off | Keep old project containers instead of removing them - for debugging a crashed container. |
@@ -850,14 +850,15 @@ module.exports = {
     backend: 'daytona',
     daytona: {
       apiKey: 'dtn_...',
-      apiUrl: 'https://app.daytona.io/api', // optional: a regional endpoint
     },
   },
 };
 ```
 
-Set `apiUrl` (or `--daytona-api-url`) only if you are pointed at a regional or self-hosted
-endpoint; it defaults to Daytona's public API.
+Set `apiUrl` (or `--daytona-api-url`) only if you reach the Daytona v2 API at another
+address; it defaults to Daytona's public API. A saved or configured address from Daytona v0
+(`app.daytona.io`) is replaced with the v2 one. See
+[Moving from Daytona v0](/docs/containers/remote/daytona#moving-from-daytona-v0).
 
 The provider API key is stored **encrypted in the secrets vault** and read only by Hezo
 itself to drive the provider's control plane - it never enters an agent container.

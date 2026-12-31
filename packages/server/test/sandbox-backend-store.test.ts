@@ -8,12 +8,16 @@ import { resetRuntimeConfig, setRuntimeConfig } from '../src/config/runtime';
 import { DEFAULT_CONFIG } from '../src/config/types';
 import { MasterKeyManager } from '../src/crypto/master-key';
 import type { Db } from '../src/db/database';
+import { getSystemMeta, setSystemMeta } from '../src/lib/system-meta';
 import { DockerClient } from '../src/services/docker';
 import {
 	completeSandboxBackendOnUnlock,
+	DAYTONA_API_URL_KEY,
+	getStoredDaytonaApiUrl,
 	hasDaytonaApiKey,
 	readDaytonaApiKey,
 	resolveStartupBackend,
+	setStoredDaytonaApiUrl,
 	setStoredSandboxBackend,
 	storeDaytonaApiKey,
 } from '../src/services/sandbox/backend-store';
@@ -195,8 +199,8 @@ describe('resolveStartupBackend on a locked instance', () => {
 describe('completeSandboxBackendOnUnlock', () => {
 	function pendingHolder(): SandboxBackendHolder {
 		return new SandboxBackendHolder({
-			engine: createPendingEngine(pendingUnlockMessage('https://app.daytona.io/api')),
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			engine: createPendingEngine(pendingUnlockMessage('https://api.daytona.com')),
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 			dataDir,
 		});
 	}
@@ -265,7 +269,7 @@ describe('completeSandboxBackendOnUnlock', () => {
 
 		const holder = new SandboxBackendHolder({
 			engine: createStubDocker(),
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 			dataDir,
 		});
 		await completeSandboxBackendOnUnlock(db, unlocked, holder, resolved);
@@ -291,7 +295,7 @@ describe('completeSandboxBackendOnUnlock', () => {
 
 		const holder = new SandboxBackendHolder({
 			engine: createStubDocker(),
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 			dataDir,
 		});
 		await completeSandboxBackendOnUnlock(db, unlocked, holder, resolved);
@@ -322,8 +326,8 @@ describe('recovering from a stored key that no longer works', () => {
 		expect(resolved.deferred).toBe(true);
 
 		const holder = new SandboxBackendHolder({
-			engine: createPendingEngine(pendingUnlockMessage('https://app.daytona.io/api')),
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			engine: createPendingEngine(pendingUnlockMessage('https://api.daytona.com')),
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 			dataDir,
 		});
 
@@ -353,9 +357,25 @@ describe('recovering from a stored key that no longer works', () => {
 	}, 20_000);
 });
 
+describe('the stored Daytona address', () => {
+	afterEach(() => setStoredDaytonaApiUrl(db, null));
+
+	it('reads a v0 address saved by an earlier release as the v2 one', async () => {
+		await setSystemMeta(db, DAYTONA_API_URL_KEY, 'https://app.daytona.io/api');
+		expect(await getStoredDaytonaApiUrl(db)).toBe('https://api.daytona.com');
+	});
+
+	it('never saves a v0 address, and keeps any other as it is', async () => {
+		await setStoredDaytonaApiUrl(db, 'https://app.daytona.io/api');
+		expect(await getSystemMeta(db, DAYTONA_API_URL_KEY)).toBe('https://api.daytona.com');
+		await setStoredDaytonaApiUrl(db, 'https://daytona.internal.example');
+		expect(await getStoredDaytonaApiUrl(db)).toBe('https://daytona.internal.example');
+	});
+});
+
 describe('the pending engine', () => {
 	it('names the unlock as the thing to do, on every operation', () => {
-		const engine = createPendingEngine(pendingUnlockMessage('https://app.daytona.io/api'));
+		const engine = createPendingEngine(pendingUnlockMessage('https://api.daytona.com'));
 		// Not a TypeError on an undefined method - a named error saying what to do.
 		expect(() => engine.ping()).toThrow(SandboxBackendError);
 		expect(() => engine.listContainersByLabel('hezo.instance')).toThrow(/instance is locked/);
