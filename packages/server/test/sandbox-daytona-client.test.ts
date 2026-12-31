@@ -514,6 +514,39 @@ describe('a command that is streamed', () => {
 	});
 });
 
+describe('a command that never ends', () => {
+	/** Every deadline the client asks for, each brought forward to `ms`. */
+	function hurryDeadlines(ms: number): void {
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(ms));
+	}
+
+	it('is given up on and ended when its caller can neither cancel nor watch it', async () => {
+		hurryDeadlines(50);
+		const calls = stubStreamedCommand((_n, call) => stream([], 'hang', call.signal));
+		expect((await failure(client().execute(sandbox, HI))).name).toBe('TimeoutError');
+		expect(calls.at(-1)).toMatchObject({ method: 'DELETE', url: `${PROCESSES}/p1` });
+	});
+
+	// An agent run lasts for hours, and is ended by whoever is watching it.
+	it('is left running when it streams or its caller holds a signal', async () => {
+		hurryDeadlines(20);
+		stubStreamedCommand((_n, call) => stream([], 'hang', call.signal));
+		for (const watched of ['streamed', 'cancellable']) {
+			const cancel = new AbortController();
+			const run = failure(
+				watched === 'streamed'
+					? runStreamed(cancel.signal)
+					: client().execute(sandbox, HI, { signal: cancel.signal }),
+			);
+			const waited = new Promise((resolve) => setTimeout(() => resolve('still running'), 100));
+			expect(await Promise.race([run, waited])).toBe('still running');
+			cancel.abort(new Error('caller cancelled'));
+			expect((await run).message).toBe('caller cancelled');
+		}
+	});
+});
+
 describe('a command whose start is cut off', () => {
 	/** A start that answers nothing and ends only when its signal says so. */
 	function stubHangingStart(): Call[] {

@@ -89,6 +89,15 @@ const OUTPUT_DRAIN_MS = 2_000;
  */
 const INLINE_WAIT_MS = 15_000;
 
+/**
+ * Longest a command runs when its caller can neither cancel it nor watch it.
+ *
+ * Those are Hezo's own short ones: the memory and disk readings, the process
+ * sweeps, provisioning steps. One that never ends would hold whatever waits on it,
+ * and the periodic container sync waits on the memory reading.
+ */
+const COMMAND_TIMEOUT_MS = 60_000;
+
 /** How long a channel's WebSocket has to finish its handshake. A half-open upgrade fires neither `open` nor `error`. */
 const CHANNEL_CONNECT_TIMEOUT_MS = 30_000;
 
@@ -217,7 +226,10 @@ export interface DaytonaCommand {
 
 export interface DaytonaExecOptions {
 	signal?: AbortSignal;
-	/** Upper bound on the whole command. Absent means unbounded, which only a streamed one may be. */
+	/**
+	 * Upper bound on the whole command. Left out, a command with neither a signal
+	 * nor a sink gets {@link COMMAND_TIMEOUT_MS}; any other is its caller's to end.
+	 */
 	timeoutMs?: number;
 	/** Receives output as it arrives. Without it the output is returned. */
 	onChunk?: (chunk: { stream: 'stdout' | 'stderr'; text: string }) => void | Promise<void>;
@@ -665,9 +677,11 @@ export class DaytonaClient implements DaytonaApi {
 		opts: DaytonaExecOptions = {},
 	): Promise<DaytonaExecResult> {
 		const base = await this.toolboxBase(sandbox);
+		const timeoutMs =
+			opts.timeoutMs ?? (opts.signal || opts.onChunk ? undefined : COMMAND_TIMEOUT_MS);
 		const signal = combineAbortSignals(
 			opts.signal,
-			opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs),
+			timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
 		);
 		// A streamed command must not wait for its own end before its first byte.
 		const inline = opts.onChunk ? '' : `?waitMs=${INLINE_WAIT_MS}&logs=base64`;
