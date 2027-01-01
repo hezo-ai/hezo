@@ -14,6 +14,7 @@ import { listAllContainers } from '../src/services/sandbox/pool-db';
 import type { ContainerConfig, ContainerEngine } from '../src/services/sandbox/types';
 import { safeClose } from './helpers';
 import { createStubDocker, createTestApp, createTestProject, createTestTeam } from './helpers/app';
+import { seedMonthToDateSeconds } from './helpers/uptime';
 
 /**
  * The pool, exercised end to end rather than through the pure ladder.
@@ -787,19 +788,13 @@ describe('prewarming a chat container', () => {
 		// wording that path owns. A prewarm nobody asked for says nothing.
 		const project = await freshProject('Prewarm Refused');
 		await setMonthlyContainerHours(db, 10);
-		await db.query(
-			`INSERT INTO container_uptime_entries (container_id, started_at, ended_at, backend)
-			 VALUES ('prewarm-hours-spent', date_trunc('month', now() AT TIME ZONE 'UTC'),
-			         date_trunc('month', now() AT TIME ZONE 'UTC') + interval '10 hours', 'docker')`,
-		);
+		await seedMonthToDateSeconds(db, 10 * 3600);
 		try {
 			expect(await prewarmChatContainer(deps(provisioningDocker()), project)).toBe(false);
 			expect((await listAllContainers(db)).filter((m) => m.project_id === project)).toHaveLength(0);
 		} finally {
 			await setMonthlyContainerHours(db, 0);
-			await db.query(
-				`DELETE FROM container_uptime_entries WHERE container_id = 'prewarm-hours-spent'`,
-			);
+			await db.query('DELETE FROM container_uptime_entries');
 		}
 	});
 });
@@ -813,22 +808,15 @@ describe('prewarming a chat container', () => {
 describe('the hours allowance in the acquire ladder', () => {
 	beforeEach(resetPool);
 
-	const SPENT_ID = 'hours-spent-ledger-row';
-
 	/** A 10-hour cap, already fully spent this calendar month. */
 	async function exhaustAllowance(): Promise<void> {
 		await setMonthlyContainerHours(db, 10);
-		await db.query(
-			`INSERT INTO container_uptime_entries (container_id, started_at, ended_at, backend)
-			 VALUES ($1, date_trunc('month', now() AT TIME ZONE 'UTC'),
-			         date_trunc('month', now() AT TIME ZONE 'UTC') + interval '10 hours', 'docker')`,
-			[SPENT_ID],
-		);
+		await seedMonthToDateSeconds(db, 10 * 3600);
 	}
 
 	afterEach(async () => {
 		await setMonthlyContainerHours(db, 0);
-		await db.query(`DELETE FROM container_uptime_entries WHERE container_id = $1`, [SPENT_ID]);
+		await db.query('DELETE FROM container_uptime_entries');
 	});
 
 	it('refuses to create a container for any workload once the allowance is spent', async () => {

@@ -5318,8 +5318,12 @@ key and completes with it). Its bash tool has a non-configurable 10-min hard cap
 each provider also has 5-min `headerTimeout` and `chunkTimeout` defaults; like Codex's stream
 knobs they abort and retry a silent stream rather than kill the run, so they are left at
 default. The retried attempt's tokens never reach the stream, and the abort prints one
-`level=ERROR ... SSE read timed out` line on stderr of a run that then succeeds. The
-same file carries the run's reasoning effort, since the CLI exposes no flag or env var for it:
+`level=ERROR ... SSE read timed out` line on stderr of a run that then succeeds.
+The run env also sets `npm_config_audit=false`. OpenCode installs its plugin package into every
+writable config directory that lacks it (its own on a new container, a repository's `.opencode`
+on a fresh checkout), and the audit that ends that install runs away inside the CLI: the run
+stands still and a 2 GB container kills it (measured on 1.18.32, Docker and Daytona; re-check on
+a bump). `opencode.json` also carries the run's reasoning effort, since the CLI exposes no flag or env var for it:
 `provider.<key>.models.<id>.options.reasoning.effort`, keyed on the run's own model as the
 provider's native id (`opencodeModelKey`; `--model` is the key plus that id). OpenRouter's own
 routes are native ids with the author `openrouter`, so `openrouter/auto`, the pinned default,
