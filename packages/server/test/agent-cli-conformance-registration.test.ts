@@ -77,6 +77,7 @@ function fixtureWith(modelProviders: LiveModelProvider[] | undefined): LiveAdapt
 		memoryBytes: 1024,
 		workRoot: '/workspace/stub',
 		reportsDiskUsage: false,
+		ownKernel: false,
 		honoursExecUser: false,
 		runUser: 'node',
 		...(modelProviders ? { modelProviders } : {}),

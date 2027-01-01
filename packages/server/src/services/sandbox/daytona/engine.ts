@@ -37,17 +37,13 @@ import type {
 	SandboxFiles,
 } from '../types';
 import {
-	type CreateSandboxSpec,
 	type DaytonaApi,
 	DaytonaApiError,
+	type DaytonaCommand,
+	type DaytonaLifecycle,
 	type DaytonaSandbox,
+	gatedChannelArgv,
 } from './client';
-import {
-	asShellCommand,
-	renderDaytonaExec,
-	renderDaytonaExecScript,
-	renderStderrDrain,
-} from './command';
 import { daytonaSandboxFiles } from './files';
 
 const log = logger.child('daytona-engine');
@@ -122,8 +118,17 @@ function isHostFile(hostPath: string | undefined): boolean {
  * actually carries, from the instance setting and the project's override.
  */
 const FALLBACK_DISK_GB = DEFAULT_CONTAINER_DISK_GB;
-/** vCPU per sandbox. */
-const DEFAULT_CPU = DEFAULT_CONTAINER_VCPU;
+
+/**
+ * Least disk this provider will give one sandbox, in GB. It refuses a smaller
+ * request (measured), so one is raised to this rather than failed: disk is a
+ * ceiling the provider bills by use, and more of it takes nothing from a run.
+ */
+const MIN_DISK_GB = 10;
+
+/** Cores per sandbox. The provider sells whole cores of two vCPUs each (measured with `nproc`). */
+const VCPU_PER_CORE = 2;
+const DEFAULT_CORES = DEFAULT_CONTAINER_VCPU / VCPU_PER_CORE;
 
 /**
  * Most memory this provider will give one sandbox, in GB.
@@ -135,7 +140,7 @@ const DEFAULT_CPU = DEFAULT_CONTAINER_VCPU;
  * partway through a run and read as an agent failure rather than as the
  * misconfiguration it is. Failing at provision names the real problem.
  */
-const MAX_MEMORY_GB = 8;
+const MAX_MEMORY_GB = 128;
 
 /** Thrown when a project's memory cap exceeds what this provider can allocate. */
 export class DaytonaMemoryCapExceededError extends Error {
@@ -151,29 +156,30 @@ export class DaytonaMemoryCapExceededError extends Error {
 }
 
 /**
- * Thrown when the account has no room left for another sandbox.
- *
- * The provider answers a `400` whose body is a JSON blob naming a limit, and it
- * reached the operator pasted verbatim into a task comment - a stack trace where
- * a sentence was needed. It is also not a Hezo failure at all: the account is
- * full, usually of *disk* rather than memory, which is the quota that binds
- * first on a small plan and the one Hezo cannot see. Naming the lever matters
- * more than naming the error, because the number of sandboxes that fit is
- * `quota / disk-per-container`, and disk-per-container is a Hezo setting.
+ * Thrown when the account cannot take another sandbox: a limit is reached, or
+ * its balance or budget is spent. Not a Hezo failure, so it names what the
+ * operator can do rather than relaying the provider's JSON.
  */
 export class DaytonaQuotaExceededError extends Error {
 	constructor(detail: string) {
 		super(
-			`this sandbox service account has no capacity left for another container: ${detail} ` +
-				'Remove sandboxes you no longer need from the provider dashboard, or lower ' +
-				"Settings > Containers > Disk per container - it decides how many fit in the account's " +
-				'quota at all. Hezo reclaims its own containers automatically once nothing is using them.',
+			`this sandbox service account cannot take another container: ${detail} ` +
+				'Check its limits and balance in the provider dashboard, and remove sandboxes you no ' +
+				'longer need. Hezo reclaims its own containers automatically once nothing is using them.',
 		);
 		this.name = 'DaytonaQuotaExceededError';
 	}
 }
 
-/** Bound on a single exec's stderr read-back. */
+/** Error codes with which the provider refuses a sandbox because of the account, not the request. */
+const ACCOUNT_REFUSALS = new Set([
+	'LIMIT_EXCEEDED',
+	'ORG_SUSPENDED',
+	'PROJECT_BUDGET_EXCEEDED',
+	'ENTITLEMENT_REQUIRED',
+]);
+
+/** Bound on what a channel's stderr read-back returns. */
 const STDERR_TAIL_BYTES = 256 * 1024;
 
 /**
@@ -190,33 +196,49 @@ const MAX_TRACKED_EXECS = 512;
 
 interface TrackedExec {
 	containerId: string;
-	/** Fully rendered `sh -c '…'` command. */
-	command: string;
-	stderrPath: string;
-	workingDir?: string;
+	command: DaytonaCommand;
 	wantsStdout: boolean;
 	wantsStderr: boolean;
 	exitCode?: number;
 }
 
+/** An exec as the process API takes it. */
+function commandFor(config: ExecConfig): DaytonaCommand {
+	return {
+		argv: config.Cmd,
+		env: envObject(config.Env),
+		user: config.User,
+		cwd: config.WorkingDir,
+	};
+}
+
+/** `KEY=value` entries as an object. */
+function envObject(entries: readonly string[] | undefined): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const entry of entries ?? []) {
+		const eq = entry.indexOf('=');
+		if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
+	}
+	return env;
+}
+
 /**
  * `ContainerEngine` over Daytona's managed sandboxes.
  *
- * Everything provider-shaped lives here and in its two siblings (`client.ts`,
- * `command.ts`) - no caller above the seam learns that Daytona exists. Four of
- * its API's properties differ from Docker's enough to be worth naming, because
- * each one is a place where a future backend will need its own answer rather
- * than a shared one:
+ * Everything provider-shaped lives here and in its siblings - no caller above the
+ * seam learns that Daytona exists. Four of its API's properties differ from
+ * Docker's enough to be worth naming, because each one is a place where a future
+ * backend will need its own answer rather than a shared one:
  *
  * 1. **Create starts the sandbox.** There is no created-but-stopped state, so
- *    `startContainer` is a no-op on a sandbox that is already started.
- * 2. **No per-exec user.** Daytona execs as root and ignores a user on the
- *    request (daytonaio/daytona#4309), so a non-root user is rendered as
- *    `runuser` - see `command.ts`.
- * 3. **No stdout/stderr separation.** Recovered by redirecting stderr to a file
- *    per exec and draining it bounded - see `command.ts`.
- * 4. **No image store.** Sandboxes are built from Dockerfile text, so the
- *    image-management methods have nothing to act on and are inert.
+ *    `startContainer` is a no-op on a sandbox that is already running.
+ * 2. **Every sandbox has a lifetime.** The provider stops one a fixed time after
+ *    its last start whatever it is doing, so using one pushes that back; see
+ *    {@link LIFECYCLE}.
+ * 3. **A channel merges stdout and stderr.** An exec keeps them apart; the
+ *    bidirectional channel does not, so its stderr goes to a file there.
+ * 4. **Images are built on the provider's side**, from Dockerfile text, so the
+ *    image-management methods have nothing on this host to act on and are inert.
  */
 export class DaytonaEngine implements ContainerEngine {
 	private readonly execs = new Map<string, TrackedExec>();
@@ -245,9 +267,9 @@ export class DaytonaEngine implements ContainerEngine {
 			timeoutMs: SETTLE_TIMEOUT_MS,
 			pollMs: SETTLE_POLL_MS,
 		},
-		/** The same, for a new sandbox coming up; see {@link CREATE_WAIT_TIMEOUT_MS}. */
+		/** The same, for a new sandbox coming up; see {@link CREATE_WAIT_TIMEOUT_SECONDS}. */
 		private readonly createWait: { timeoutMs: number; pollMs: number; maxPollMs: number } = {
-			timeoutMs: CREATE_WAIT_TIMEOUT_MS,
+			timeoutMs: CREATE_WAIT_TIMEOUT_SECONDS * 1000,
 			pollMs: SETTLE_POLL_MS,
 			maxPollMs: CREATE_POLL_MAX_MS,
 		},
@@ -276,11 +298,6 @@ export class DaytonaEngine implements ContainerEngine {
 		name: string,
 		config: ContainerConfig,
 	): Promise<{ Id: string; Warnings: string[] }> {
-		const env: Record<string, string> = {};
-		for (const entry of config.Env ?? []) {
-			const eq = entry.indexOf('=');
-			if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
-		}
 		// Rounded **up**: a cap of 1.5 GB provisioned as 1 GB is a container that
 		// OOMs below the limit its run was sized against.
 		const memoryGb = config.HostConfig.Memory
@@ -297,31 +314,29 @@ export class DaytonaEngine implements ContainerEngine {
 		// only local Docker could resolve).
 		assertRegistryPullableImage(config.Image, 'Daytona');
 
-		// Daytona keys its build cache on a hash of the Dockerfile *text*, so a
-		// tag-pinned reference is byte-identical forever: the key never moves and
-		// the provider keeps serving the snapshot it first built. Pinning the
-		// digest is what makes that cache correct, not a nicety.
+		// The provider answers the same Dockerfile *text* with the image it already
+		// built, so a tag-pinned reference would keep serving the first one for ever.
+		// Pinning the digest is what makes that cache correct, not a nicety.
 		const image = await resolveDigestPinnedRef(config.Image);
 
-		const sandbox = await this.createSandboxOrExplainQuota({
-			dockerfileContent: managedBuildDockerfile(image),
-			// The *requested* image is recorded, not the resolved digest, so
-			// `inspectContainer().Config.Image` answers the same question it
-			// answers on Docker.
-			labels: { ...config.Labels, [NAME_LABEL]: name, [IMAGE_LABEL]: config.Image },
-			env,
-			cpu: DEFAULT_CPU,
-			memory: memoryGb,
-			disk: config.HostConfig?.DiskGb ?? FALLBACK_DISK_GB,
-			// A backstop only: Hezo suspends idle containers itself, and this is
-			// what stops a sandbox billing forever if the server dies first.
-			autoStopInterval: DAYTONA_IDLE_STOP_MIN,
-			// Negative disables auto-delete. A stopped sandbox must survive so it
-			// can be resumed with its filesystem intact.
-			autoDeleteInterval: -1,
+		const sandbox = await this.explainingRefusals(async () => {
+			const imageId = await this.buildImage(managedBuildDockerfile(image));
+			return this.client.createSandbox({
+				imageId,
+				// The *requested* image is recorded, not the resolved digest, so
+				// `inspectContainer().Config.Image` answers the same question it
+				// answers on Docker.
+				labels: { ...config.Labels, [NAME_LABEL]: name, [IMAGE_LABEL]: config.Image },
+				env: envObject(config.Env),
+				cores: DEFAULT_CORES,
+				memoryMib: memoryGb === undefined ? undefined : memoryGb * 1024,
+				diskMib: Math.max(MIN_DISK_GB, config.HostConfig.DiskGb ?? FALLBACK_DISK_GB) * 1024,
+				lifecycle: LIFECYCLE,
+				createTimeoutSeconds: CREATE_WAIT_TIMEOUT_SECONDS,
+			});
 		});
 		this.sandboxes.set(sandbox.id, sandbox);
-		// Create returns while the sandbox is still `creating`. Docker's create +
+		// Create returns while the sandbox is still coming up. Docker's create +
 		// start hands back something immediately usable, so the wait belongs here
 		// rather than at every call site: without it the caller's first
 		// `inspectContainer` reads `Running: false` on a sandbox that is merely
@@ -346,40 +361,71 @@ export class DaytonaEngine implements ContainerEngine {
 		targets.add('/run/hezo');
 		const dirs = [...targets].filter((t) => t.startsWith('/'));
 		if (dirs.length === 0) return;
-		const exec = await this.execCreate(sandboxId, {
-			Cmd: ['mkdir', '-p', ...dirs],
-			User: 'root',
-			AttachStdout: false,
-			AttachStderr: false,
+		const sandbox = await this.usable(sandboxId);
+		const made = await this.client.execute(sandbox, {
+			argv: ['mkdir', '-p', ...dirs],
+			user: 'root',
 		});
-		await this.execStart(exec);
+		if (made.exitCode !== 0) {
+			throw new Error(
+				`could not create the run directories in sandbox ${sandboxId}: ${made.stderr.trim()}`,
+			);
+		}
+	}
+
+	/**
+	 * Have the agent image built on the provider's side, and wait for it.
+	 *
+	 * Answered at once when it was built before. Measured at 35 seconds for the
+	 * published image; bounded well past that, and loud when it runs out.
+	 */
+	private async buildImage(dockerfile: string): Promise<string> {
+		const deadline = Date.now() + this.createWait.timeoutMs;
+		let image = await this.client.ensureImage(dockerfile);
+		while (image.status !== 'ready') {
+			if (image.status === 'failed') {
+				throw new Error(
+					`Daytona could not build the agent image: ${image.error ?? 'no reason given'}. ` +
+						'Check the image in the Daytona dashboard.',
+				);
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(
+					`Daytona had not built the agent image after ${Math.round(this.createWait.timeoutMs / 60_000)} minutes ` +
+						`(last status "${image.status}"). Check the image in the Daytona dashboard.`,
+				);
+			}
+			// The wait is held on the provider's side; the pause only spaces out an
+			// answer that comes back early.
+			await new Promise((resolve) => setTimeout(resolve, this.createWait.pollMs));
+			image = await this.client.waitForImage(image.id);
+		}
+		return image.id;
 	}
 
 	async startContainer(containerId: string): Promise<void> {
 		// A stop that has been *accepted* but not finished leaves the sandbox in
-		// `stopping`, and starting from there is a hard 409 ("Sandbox state change
-		// in progress") - measured against the live API. Settling first is what
-		// makes stop-then-start work, which is exactly what the chat's resume path
-		// and the pool's resume rung both do.
+		// `stopping`. Settling first is what makes stop-then-start work, which is
+		// exactly what the chat's resume path and the pool's resume rung both do.
 		const settled = await this.settle(containerId);
-		// Unlike Docker, create leaves the sandbox running - starting a started
-		// sandbox is an error there, so the state check is required rather than
-		// an optimization.
+		// Unlike Docker, create leaves the sandbox running - starting a running
+		// sandbox is a 409 there, so the state check is required rather than an
+		// optimization.
 		if (settled && isRunning(settled.state)) return;
 		// The caller hands the container to a run the moment this resolves, so it
-		// resolves only once the sandbox is running. Measured against the live API:
-		// a start answered 200 can still be dropped, leaving the sandbox `stopped`
-		// with `desiredState: stopped` indefinitely (one stop-then-start in four).
-		// A dropped start is asked again, bounded; one never honoured fails loudly.
+		// resolves only once the sandbox is running. A start is accepted before it
+		// happens, and one the provider lets go of is asked again, bounded.
 		let last = settled;
 		for (let attempt = 1; attempt <= DAYTONA_START_ATTEMPTS; attempt++) {
 			if (attempt > 1) {
 				log.warn(
-					`Daytona dropped the start of sandbox ${containerId} (state "${last?.state}", ` +
-						`desired "${last?.desiredState ?? 'unknown'}"); asking again, attempt ${attempt} of ${DAYTONA_START_ATTEMPTS}`,
+					`Daytona dropped the start of sandbox ${containerId} (state "${last?.state}"); ` +
+						`asking again, attempt ${attempt} of ${DAYTONA_START_ATTEMPTS}`,
 				);
 			}
-			await this.client.start(containerId);
+			await this.explainingRefusals(() =>
+				this.client.start(containerId, START_QUEUE_TIMEOUT_SECONDS),
+			);
 			this.sandboxes.delete(containerId);
 			const outcome = await this.waitForStart(containerId);
 			last = outcome.sandbox;
@@ -388,23 +434,22 @@ export class DaytonaEngine implements ContainerEngine {
 		}
 		throw new Error(
 			`Daytona sandbox ${containerId} did not start (${describeLastState(last)}). ` +
-				'Check the sandbox in the Daytona dashboard, and the account quota if it will not start there either.',
+				'Check the sandbox in the Daytona dashboard, and the account limits if it will not start there either.',
 		);
 	}
 
 	/**
 	 * Wait, bounded, for a sandbox create has accepted to come up.
 	 *
-	 * Resolves only once the sandbox is `started`. Every command after create
-	 * goes through the sandbox's toolbox, which answers `404 SANDBOX_NOT_FOUND`
-	 * for a sandbox that is not running, so going on from any other state hands
-	 * the caller an error naming the wrong thing. A failed build, a sandbox that
-	 * stopped or vanished, and a wait that runs out each fail the create naming
-	 * the sandbox, its last state and the provider's reason, and nothing is run
-	 * in it.
+	 * Resolves only once the sandbox is `running`. Every command after create
+	 * goes through the sandbox's toolbox, which is not there until then, so going
+	 * on from any other state hands the caller an error naming the wrong thing. A
+	 * failed sandbox, one that stopped or vanished, and a wait that runs out each
+	 * fail the create naming the sandbox, its last state and the provider's
+	 * reason, and nothing is run in it.
 	 *
-	 * Polled quickly at first, because a warm create is up in under a second, and
-	 * less often as the wait grows, because a cold one builds the image first.
+	 * Polled quickly at first, because a create is normally up in about a second,
+	 * and less often as the wait grows, because one waiting for capacity is not.
 	 */
 	private async waitForCreate(sandboxId: string): Promise<void> {
 		const { timeoutMs, pollMs, maxPollMs } = this.createWait;
@@ -412,12 +457,12 @@ export class DaytonaEngine implements ContainerEngine {
 		let interval = pollMs;
 		for (;;) {
 			const sandbox = await this.fetch(sandboxId, { refresh: true });
-			if (sandbox && isRunning(sandbox.state)) return;
+			if (sandbox && isRunning(sandbox.state) && isSettled(sandbox)) return;
 			const why = !sandbox
 				? 'it disappeared'
 				: isFailed(sandbox.state)
 					? 'it failed'
-					: isSettled(sandbox.state)
+					: isSettled(sandbox)
 						? 'it came to rest without starting'
 						: Date.now() >= deadline
 							? `it was still not running after ${Math.round(timeoutMs / 60_000)} minutes`
@@ -425,8 +470,8 @@ export class DaytonaEngine implements ContainerEngine {
 			if (why) {
 				throw new Error(
 					`Daytona sandbox ${sandboxId} did not come up after it was created: ${why} ` +
-						`(${describeLastState(sandbox)}). A first sandbox from a new agent image waits ` +
-						'while Daytona builds that image; check the sandbox in the Daytona dashboard.',
+						`(${describeLastState(sandbox)}). Check the sandbox in the Daytona dashboard, and ` +
+						'the account limits if it is still waiting for capacity.',
 				);
 			}
 			await new Promise((resolve) => setTimeout(resolve, interval));
@@ -437,11 +482,10 @@ export class DaytonaEngine implements ContainerEngine {
 	/**
 	 * Wait, bounded, for a start the provider has accepted to bring the sandbox up.
 	 *
-	 * `dropped` means the sandbox is at rest and the provider is not moving it, so
-	 * asking again is safe. Anything still moving, or still wanting `started`, is
-	 * waited on instead: a start asked of a sandbox mid-transition answers 409. The
-	 * grace covers the beat between an accepted start and the provider acting on
-	 * it, which is what an absent `desiredState` leaves as the only signal.
+	 * `dropped` means the sandbox is at rest with no start pending and no reason
+	 * given, so asking again is safe. One that gives a reason (it waited out the
+	 * capacity queue) has failed: asking again would only wait it out again. The
+	 * grace covers the beat between an accepted start and the record showing it.
 	 */
 	private async waitForStart(containerId: string): Promise<{
 		kind: 'started' | 'dropped' | 'failed' | 'timeout';
@@ -451,11 +495,12 @@ export class DaytonaEngine implements ContainerEngine {
 		const deadline = begun + this.startWait.timeoutMs;
 		for (;;) {
 			const sandbox = await this.fetch(containerId, { refresh: true });
-			if (sandbox && isRunning(sandbox.state)) return { kind: 'started', sandbox };
+			if (sandbox && isRunning(sandbox.state) && isSettled(sandbox)) {
+				return { kind: 'started', sandbox };
+			}
 			if (!sandbox || isFailed(sandbox.state)) return { kind: 'failed', sandbox };
-			const atRest = isSettled(sandbox.state) && sandbox.desiredState !== 'started';
-			if (atRest && Date.now() - begun >= this.startWait.dropGraceMs) {
-				return { kind: 'dropped', sandbox };
+			if (isSettled(sandbox) && Date.now() - begun >= this.startWait.dropGraceMs) {
+				return { kind: sandbox.errorReason ? 'failed' : 'dropped', sandbox };
 			}
 			if (Date.now() >= deadline) return { kind: 'timeout', sandbox };
 			await new Promise((resolve) => setTimeout(resolve, this.startWait.pollMs));
@@ -464,45 +509,26 @@ export class DaytonaEngine implements ContainerEngine {
 
 	async stopContainer(containerId: string): Promise<void> {
 		const settled = await this.settle(containerId);
-		// Already at rest is the desired end state, not a failure - and it is the
-		// *common* case rather than a rare race, because the provider stops
-		// sandboxes on its own idle interval as well. Asking it to stop one that
-		// has already stopped answers `400 Sandbox is not in a stoppable state`,
-		// which surfaced to the operator as a red banner on a container that was
-		// doing exactly what it should. Mirrors the check `startContainer` makes.
-		if (settled && isRunning(settled.state)) {
-			try {
-				await this.client.stop(containerId);
-			} catch (e) {
-				// The provider's own auto-stop can still land between the check above
-				// and this call, so the same answer is tolerated here - but only once
-				// the sandbox is confirmed to be at rest, since "not stoppable" is also
-				// what a sandbox mid-transition says.
-				if (!(e instanceof DaytonaApiError) || e.status !== 400) throw e;
-				const after = await this.fetch(containerId, { refresh: true });
-				if (after && isRunning(after.state)) throw e;
-			}
-		}
+		// Already at rest is the desired end state, and the *common* case rather than
+		// a rare race, because the provider stops sandboxes on its own idle interval
+		// as well.
+		if (settled && isRunning(settled.state)) await this.client.stop(containerId);
 		this.sandboxes.delete(containerId);
 		// The stop was accepted, not finished, and the provider bills a stopping
 		// sandbox at the running rate. The engine contract is that this resolves
 		// once the stop is done, because the caller closes the container's uptime
 		// interval the moment it does. A plain settle is not enough: right after
-		// the request the sandbox can still read `started`, which is a resting
+		// the request the sandbox can still read `running`, which is a resting
 		// state, and an interval closed then was measured closing nearly two
 		// minutes before the provider reported the sandbox stopped.
-		await this.waitFor(
-			containerId,
-			'stop',
-			(s) => !s || (isSettled(s.state) && !isRunning(s.state)),
-		);
+		await this.waitFor(containerId, 'stop', (s) => !s || (isSettled(s) && !isRunning(s.state)));
 	}
 
 	async removeContainer(containerId: string): Promise<void> {
 		await this.client.destroy(containerId);
 		this.sandboxes.delete(containerId);
 		// Accepted, not done - the same contract as stop, for the same reason.
-		await this.waitFor(containerId, 'removal', (s) => !s || s.state === 'destroyed');
+		await this.waitFor(containerId, 'removal', (s) => !s);
 	}
 
 	async inspectContainer(containerId: string): Promise<ContainerInfo | null> {
@@ -521,7 +547,7 @@ export class DaytonaEngine implements ContainerEngine {
 				ExitCode: isFailed(sandbox.state) ? 1 : 0,
 				// Mid-transition the sandbox is still billed, so the reconcile must not
 				// read a `stopping` sandbox as stopped.
-				Transitioning: !isSettled(sandbox.state),
+				Transitioning: !isSettled(sandbox),
 			},
 			Config: { Image: sandbox.labels?.[IMAGE_LABEL] ?? '' },
 			// What the provider actually allocated, which is the request rounded up to
@@ -529,7 +555,7 @@ export class DaytonaEngine implements ContainerEngine {
 			// ceiling that was asked for. Absent on a sandbox the API declines to
 			// describe, which reads as unknown rather than as unlimited.
 			HostConfig: {
-				MemoryBytes: sandbox.memory === undefined ? null : sandbox.memory * 1024 ** 3,
+				MemoryBytes: sandbox.memoryMib === undefined ? null : sandbox.memoryMib * 1024 ** 2,
 			},
 		};
 	}
@@ -556,21 +582,17 @@ export class DaytonaEngine implements ContainerEngine {
 	 * `diskUsedBytes` uses for disk - the measurement is runtime-agnostic and only
 	 * its transport differs.
 	 *
-	 * Deliberately not the provider's telemetry API, which this replaced. That
-	 * endpoint answers `403` permanently on an ordinary account ("Telemetry
-	 * endpoints are disabled when Analytics API is configured"), so memory-cap
-	 * enforcement did not operate on this backend at all: `enforceContainerMemoryLimit`
-	 * saw no reading, took no action, and the provider's OOM kill was the only
-	 * thing bounding a run. It also reported a metric named by the collector rather
-	 * than the working set the Docker engine reports, so the same threshold meant
-	 * two different things depending on the backend.
+	 * Deliberately not the provider's own metrics: the same script on every backend
+	 * is what makes one memory threshold mean the same thing on all of them. A
+	 * sandbox is a virtual machine, so the reading is of the whole machine.
 	 *
 	 * Returns null when the script cannot measure, which the caller already treats
 	 * as "no reading this tick" rather than as a sandbox using zero.
 	 */
 	async containerStats(containerId: string): Promise<ContainerMemoryStats | null> {
 		try {
-			return parseCgroupMemory(await this.runScript(containerId, buildMemoryUsageScript()));
+			const script = buildMemoryUsageScript({ ownKernel: true });
+			return parseCgroupMemory(await this.runScript(containerId, script));
 		} catch (e) {
 			log.warn(`memory reading unavailable for ${containerId}: ${(e as Error).message}`);
 			return null;
@@ -590,10 +612,10 @@ export class DaytonaEngine implements ContainerEngine {
 	// ---- images and networks ----------------------------------------------
 
 	/**
-	 * Daytona builds from Dockerfile text and exposes no image store, so there is
-	 * nothing to query, pull or remove. Reporting the image as present is what
-	 * keeps `ensureImage` from attempting a pull that has no meaning here; the
-	 * build happens at sandbox create, from a digest-pinned `FROM`.
+	 * The image lives on the provider's side and is built there at create, from a
+	 * digest-pinned `FROM`, so this host has nothing to query, pull or remove.
+	 * Reporting it as present is what keeps `ensureImage` from attempting a pull
+	 * that has no meaning here.
 	 */
 	async imageExists(): Promise<boolean> {
 		return true;
@@ -615,45 +637,28 @@ export class DaytonaEngine implements ContainerEngine {
 	// ---- exec --------------------------------------------------------------
 
 	/**
-	 * Create, turning the provider's "you are full" refusal into advice.
+	 * Run a call that needs room on the account, turning a refusal into advice.
 	 *
 	 * Absorbed here rather than at the call site because it is a fact about this
-	 * provider, and nothing above the seam may learn which backend is in use. The
-	 * shape is matched on the message text: the status is a plain `400`, shared
-	 * with every other bad request, so only the body distinguishes them.
+	 * provider, and nothing above the seam may learn which backend is in use.
 	 */
-	private async createSandboxOrExplainQuota(spec: CreateSandboxSpec): Promise<DaytonaSandbox> {
+	private async explainingRefusals<T>(call: () => Promise<T>): Promise<T> {
 		try {
-			return await this.client.createSandbox(spec);
+			return await call();
 		} catch (e) {
-			const body = e instanceof DaytonaApiError ? e.body : '';
-			if (/limit exceeded|quota|insufficient/i.test(body)) {
-				let detail = body;
-				try {
-					const parsed = JSON.parse(body) as { message?: string };
-					if (parsed.message) detail = parsed.message.replace(/\s+/g, ' ').trim();
-				} catch {
-					// Not JSON - the raw body is still better than nothing.
-				}
-				throw new DaytonaQuotaExceededError(detail.endsWith('.') ? detail : `${detail}.`);
-			}
-			throw e;
+			if (!(e instanceof DaytonaApiError) || !ACCOUNT_REFUSALS.has(e.code)) throw e;
+			let detail = e.code;
+			const { message } = JSON.parse(e.body) as { message?: string };
+			if (message) detail = message.replace(/\s+/g, ' ').trim();
+			throw new DaytonaQuotaExceededError(detail.endsWith('.') ? detail : `${detail}.`);
 		}
 	}
 
 	async execCreate(containerId: string, config: ExecConfig): Promise<string> {
 		const id = `dtn-exec-${randomBytes(8).toString('hex')}`;
-		const stderrPath = `/tmp/.hezo-exec-${id}.err`;
 		this.track(id, {
 			containerId,
-			command: renderDaytonaExec({
-				cmd: config.Cmd,
-				env: config.Env,
-				user: config.User,
-				stderrPath,
-			}),
-			stderrPath,
-			workingDir: config.WorkingDir,
+			command: commandFor(config),
 			wantsStdout: config.AttachStdout,
 			wantsStderr: config.AttachStderr,
 		});
@@ -663,136 +668,72 @@ export class DaytonaEngine implements ContainerEngine {
 	async execStart(execId: string, opts: ExecStartOpts = {}): Promise<ExecResult> {
 		const rec = this.execs.get(execId);
 		if (!rec) throw new Error(`unknown exec ${execId}`);
-		const sandbox = await this.fetch(rec.containerId);
-		if (!sandbox)
-			throw new ContainerUnreachableError(`sandbox ${rec.containerId} no longer exists`);
-
-		let stdout = '';
-		if (opts.onChunk) {
-			// Streaming keeps the never-retain contract: chunks are handed straight
-			// to the caller and nothing accumulates here.
-			const { exitCode } = await this.client.executeStreaming(
-				sandbox,
-				rec.command,
-				(line) => opts.onChunk?.({ stream: 'stdout', text: line }),
-				{ cwd: rec.workingDir, signal: opts.signal },
-			);
-			rec.exitCode = exitCode;
-		} else {
-			const res = await this.client.execute(sandbox, rec.command, {
-				cwd: rec.workingDir,
-				signal: opts.signal,
-			});
-			rec.exitCode = res.exitCode;
-			if (rec.wantsStdout) stdout = res.output;
-		}
-
-		// stderr is a file rather than a stream (see command.ts), so it is drained
-		// once the command has finished. On the streaming path that means stderr
-		// arrives as one chunk at the end instead of interleaved - the honest cost
-		// of a provider that merges the two streams.
-		const stderr = rec.wantsStderr ? await this.drainStderr(sandbox, rec) : '';
-		if (stderr && opts.onChunk) await opts.onChunk({ stream: 'stderr', text: stderr });
-		return { stdout, stderr: opts.onChunk ? '' : stderr };
-	}
-
-	/**
-	 * The tunnel's transport on Daytona: a PTY over WebSocket.
-	 *
-	 * The exec API has no stdin at all, so this is the only bidirectional channel
-	 * the provider offers. The PTY merges stdout and stderr - there is no split
-	 * to recover here as there is for a normal exec - so `onStderr` never fires
-	 * and diagnostics arrive interleaved on `onData`, which is harmless because
-	 * the tunnel client writes none.
-	 *
-	 * The command is handed to `openPty` rather than typed in afterwards. A PTY
-	 * starts a login shell, so the command is *typed into* it - the inverse of a
-	 * Docker exec, where the command is the exec - and everything the shell emits
-	 * around accepting it (its own echo, the prompt, bracketed-paste sequences)
-	 * would land on this channel as leading bytes. A framed protocol cannot
-	 * tolerate any of them, so the launch and the sync that hides them are one
-	 * operation; see `openPty` for what each source of noise is.
-	 *
-	 * That sync runs *here*, in the transport, and is not the only one: the framing
-	 * layer independently discards everything before the client's `TUNNEL_PREAMBLE`
-	 * (`tunnel/protocol.ts`). The two are not redundant - this one removes noise
-	 * that is specific to a PTY and would otherwise reach a decoder that cannot
-	 * survive it, while the preamble is a property of the protocol itself and holds
-	 * on any transport, including Docker's, where it doubles as the client's
-	 * "listeners are bound" signal.
-	 */
-	async openExecChannel(containerId: string, config: ExecConfig): Promise<ContainerByteChannel> {
-		const sandbox = await this.fetch(containerId);
-		if (!sandbox) throw new ContainerUnreachableError(`sandbox ${containerId} no longer exists`);
-		const sessionId = `hezo-chan-${randomBytes(6).toString('hex')}`;
-		const pty = await this.client.openPty(
-			sandbox,
-			sessionId,
-			// `exec`ed by the launch line, so it replaces the shell rather than
-			// running under it - which is what stops a second prompt reaching the
-			// channel when the command ends.
-			asShellCommand(
-				renderDaytonaExecScript({
-					cmd: config.Cmd,
-					env: config.Env,
-					user: config.User,
-					stderrPath: `/tmp/.hezo-chan-${sessionId}.err`,
-				}),
-			),
-		);
-
-		const stderrPath = `/tmp/.hezo-chan-${sessionId}.err`;
+		const sandbox = await this.usable(rec.containerId);
+		const { onChunk } = opts;
+		const res = await this.client.execute(sandbox, rec.command, {
+			signal: opts.signal,
+			// Streaming keeps the never-retain contract: chunks go straight to the
+			// caller and nothing accumulates.
+			onChunk: onChunk && ((chunk) => (this.wants(rec, chunk.stream) ? onChunk(chunk) : undefined)),
+		});
+		rec.exitCode = res.exitCode;
 		return {
-			write: (data) => pty.send(data),
-			onData: (handler) => pty.onData(handler),
-			/**
-			 * The channel's stderr is a **file** here, not a stream: the PTY merges
-			 * both directions, so the launch line redirects stderr away to keep the
-			 * framed protocol clean. That left it written to a path nothing ever read,
-			 * and the tunnel's client writes its diagnostics there - `cannot listen on
-			 * 127.0.0.1:19080: EADDRINUSE` and every other reason it failed to start.
-			 * `run-tunnel.ts` calls its stderr handler "the one place a tunnel problem
-			 * is legible rather than just a dead stream", and on this backend it was
-			 * wired to a no-op, so the 30s bind timeout was the only signal and it said
-			 * nothing about the cause.
-			 *
-			 * Read on close rather than tailed live: one exec at the end costs nothing
-			 * on a channel that normally writes no stderr at all, and the moment the
-			 * caller needs it is exactly when the channel has gone.
-			 */
-			onStderr: (handler) => {
-				pty.onClose(() => {
-					trackBackground(
-						this.drainChannelStderr(sandbox, stderrPath)
-							.then((text) => {
-								if (text.trim()) handler(new TextEncoder().encode(text));
-							})
-							.catch(() => undefined),
-					);
-				});
-			},
-			onClose: (handler) => pty.onClose(handler),
-			close: () => pty.close(),
+			stdout: rec.wantsStdout ? res.stdout : '',
+			stderr: rec.wantsStderr ? res.stderr : '',
 		};
 	}
 
+	private wants(rec: TrackedExec, stream: 'stdout' | 'stderr'): boolean {
+		return stream === 'stdout' ? rec.wantsStdout : rec.wantsStderr;
+	}
+
 	/**
-	 * Read back what a channel's command wrote to stderr, then remove the file.
+	 * The tunnel's transport on Daytona: a process's stdin and stdout over a
+	 * WebSocket.
 	 *
-	 * Separate from {@link drainStderr} only because that one is keyed on a
-	 * tracked exec record; the underlying read is the same, and both go through
-	 * `renderStderrDrain` so the tail bound is stated once.
+	 * The socket merges stdout and stderr with nothing telling them apart, which a
+	 * framed protocol cannot survive, so stderr goes to a file in the sandbox and
+	 * is read back once the channel has closed. That is exactly when it is wanted:
+	 * the tunnel client writes nothing there unless it could not start, and its
+	 * `cannot listen on 127.0.0.1:19080: EADDRINUSE` is the only thing that says
+	 * why.
 	 */
+	async openExecChannel(containerId: string, config: ExecConfig): Promise<ContainerByteChannel> {
+		const sandbox = await this.usable(containerId);
+		const stderrPath = `/tmp/.hezo-chan-${randomBytes(6).toString('hex')}.err`;
+		const channel = await this.client.openChannel(sandbox, {
+			...commandFor(config),
+			argv: gatedChannelArgv(config.Cmd, stderrPath),
+		});
+		return {
+			write: (data) => channel.send(data),
+			onData: (handler) => channel.onData(handler),
+			onStderr: (handler) => {
+				channel.onClose(() => {
+					trackBackground(
+						this.drainChannelStderr(sandbox, stderrPath).then((text) => {
+							if (text.trim()) handler(new TextEncoder().encode(text));
+						}),
+					);
+				});
+			},
+			onClose: (handler) => channel.onClose(handler),
+			close: () => channel.close(),
+		};
+	}
+
+	/** Read back the tail of what a channel's command wrote to stderr, and remove the file. */
 	private async drainChannelStderr(sandbox: DaytonaSandbox, stderrPath: string): Promise<string> {
 		try {
-			const res = await this.client.execute(
-				sandbox,
-				renderStderrDrain(stderrPath, STDERR_TAIL_BYTES),
-			);
-			return res.output;
-		} catch {
+			const script = `tail -c ${STDERR_TAIL_BYTES} "$1" 2>/dev/null; rm -f "$1"`;
+			const res = await this.client.execute(sandbox, {
+				argv: ['sh', '-c', script, 'sh', stderrPath],
+			});
+			return res.stdout;
+		} catch (e) {
 			// The sandbox may be gone with the channel; losing the diagnostic must
 			// never become a second failure on top of the first.
+			log.debug(`channel stderr unavailable for ${sandbox.id}: ${(e as Error).message}`);
 			return '';
 		}
 	}
@@ -800,22 +741,8 @@ export class DaytonaEngine implements ContainerEngine {
 	async execInspect(execId: string): Promise<{ ExitCode: number; Running: boolean; Pid: number }> {
 		const rec = this.execs.get(execId);
 		this.execs.delete(execId);
-		return { ExitCode: rec?.exitCode ?? 0, Running: false, Pid: 0 };
-	}
-
-	private async drainStderr(sandbox: DaytonaSandbox, rec: TrackedExec): Promise<string> {
-		try {
-			const res = await this.client.execute(
-				sandbox,
-				renderStderrDrain(rec.stderrPath, STDERR_TAIL_BYTES),
-			);
-			return res.output;
-		} catch (e) {
-			// Best-effort: a sandbox that died mid-exec cannot be read back, and
-			// losing the diagnostic must not turn into a failed exec on top of it.
-			log.warn(`stderr drain failed for ${sandbox.id}: ${(e as Error).message}`);
-			return '';
-		}
+		// An exec with no recorded code never finished, and must not read as success.
+		return { ExitCode: rec?.exitCode ?? 1, Running: false, Pid: 0 };
 	}
 
 	// ---- process management ------------------------------------------------
@@ -843,10 +770,9 @@ export class DaytonaEngine implements ContainerEngine {
 	}
 
 	/**
-	 * The backend this exists for. A Daytona PTY does not kill what runs on it
-	 * when its socket closes - only deleting the session does - so a server that
-	 * died before its close path ran leaves a client holding this sandbox's tunnel
-	 * ports for as long as the sandbox lives.
+	 * The backend this exists for. A process here outlives the socket attached to
+	 * it, so a server that died before its close path ran leaves a client holding
+	 * this sandbox's tunnel ports for as long as the sandbox runs.
 	 */
 	async killTunnelClients(containerId: string): Promise<void> {
 		await this.runScript(containerId, buildKillTunnelClientsScript());
@@ -854,8 +780,7 @@ export class DaytonaEngine implements ContainerEngine {
 
 	/**
 	 * Disk used, via the same `df` script the Docker engine runs - the measurement
-	 * is runtime-agnostic and only its transport differs. Daytona exposes no disk
-	 * figure on its control plane, so there is nothing cheaper to prefer.
+	 * is runtime-agnostic and only its transport differs.
 	 */
 	async diskUsedBytes(containerId: string, path: string): Promise<number | null> {
 		try {
@@ -930,10 +855,36 @@ export class DaytonaEngine implements ContainerEngine {
 	 * identical to the ones the Docker engine runs.
 	 */
 	private async runScript(containerId: string, script: string): Promise<string> {
+		if (!(await this.fetch(containerId))) return '';
+		const sandbox = await this.usable(containerId);
+		return (await this.client.execute(sandbox, { argv: ['sh', '-c', script] })).stdout;
+	}
+
+	/**
+	 * A sandbox about to be given a command, with enough of its lifetime left.
+	 *
+	 * The provider stops a sandbox a fixed time after its last start however busy
+	 * it is, and a pool container is reused for longer than that. The deadline is
+	 * moved only once half of it has gone, so this is one extra call every few
+	 * hours and no single command starts with less than that ahead of it. The
+	 * periodic memory reading comes through here too, which is what carries a run
+	 * that outlasts even that.
+	 */
+	private async usable(containerId: string): Promise<DaytonaSandbox> {
 		const sandbox = await this.fetch(containerId);
-		if (!sandbox) return '';
-		const res = await this.client.execute(sandbox, `sh -c ${shQuote(script)}`);
-		return res.output;
+		if (!sandbox) throw new ContainerUnreachableError(`sandbox ${containerId} no longer exists`);
+		const endsAt = sandbox.lifetimeEndsAt;
+		if (endsAt === undefined || endsAt - Date.now() > (LIFECYCLE.lifetimeSeconds * 1000) / 2) {
+			return sandbox;
+		}
+		try {
+			sandbox.lifetimeEndsAt = await this.client.renewLifetime(containerId, LIFECYCLE);
+		} catch (e) {
+			// Not fatal while time is left: the next command asks again, and a sandbox
+			// that is not running fails the command itself, by name.
+			log.warn(`could not extend the lifetime of ${containerId}: ${(e as Error).message}`);
+		}
+		return sandbox;
 	}
 
 	// ---- internals ---------------------------------------------------------
@@ -950,16 +901,14 @@ export class DaytonaEngine implements ContainerEngine {
 	 * Wait for a sandbox to reach a resting state.
 	 *
 	 * Daytona's lifecycle calls return when the transition has been **accepted**,
-	 * not when it has happened: create answers `creating`, stop answers
-	 * `stopping`, and both settle a beat later (measured: create -> started in
-	 * ~0.7s warm, stop -> stopped in ~1.1s). Docker's equivalents do not behave
-	 * that way, so absorbing the difference is this adapter's job - leaking it
-	 * upward produced two real failures: a 409 on stop-then-start, and a
-	 * just-created sandbox reading `Running: false` to the container-death path.
+	 * not when it has happened. Docker's equivalents do not behave that way, so
+	 * absorbing the difference is this adapter's job - leaking it upward has
+	 * produced a conflict on stop-then-start, and a just-created sandbox reading
+	 * `Running: false` to the container-death path.
 	 *
 	 * Unknown states are treated as **transitional**, deliberately. A new
-	 * transitional state that we proceeded through would resurface as the 409 this
-	 * exists to remove, whereas a new resting state costs one bounded wait and
+	 * transitional state that we proceeded through would resurface as the conflict
+	 * this exists to remove, whereas a new resting state costs one bounded wait and
 	 * logs itself, which is how we would find out about it.
 	 */
 	private async settle(
@@ -968,7 +917,7 @@ export class DaytonaEngine implements ContainerEngine {
 	): Promise<DaytonaSandbox | null> {
 		const deadline = Date.now() + timeoutMs;
 		let sandbox = await this.fetch(containerId, { refresh: true });
-		while (sandbox && !isSettled(sandbox.state)) {
+		while (sandbox && !isSettled(sandbox)) {
 			if (Date.now() >= deadline) {
 				log.warn(
 					`sandbox ${containerId} still in state "${sandbox.state}" after ${timeoutMs}ms; proceeding`,
@@ -1017,35 +966,26 @@ export class DaytonaEngine implements ContainerEngine {
 			const cached = this.sandboxes.get(containerId);
 			if (cached) return cached;
 		}
-		try {
-			const sandbox = await this.client.getSandbox(containerId);
-			if (sandbox) this.sandboxes.set(containerId, sandbox);
-			else this.sandboxes.delete(containerId);
-			return sandbox;
-		} catch (e) {
-			if (e instanceof DaytonaApiError && e.status === 404) {
-				this.sandboxes.delete(containerId);
-				return null;
-			}
-			throw e;
-		}
+		const sandbox = await this.client.getSandbox(containerId);
+		if (sandbox) this.sandboxes.set(containerId, sandbox);
+		else this.sandboxes.delete(containerId);
+		return sandbox;
 	}
 }
 
-/** Kept local so `command.ts` stays the only place that renders an *exec*. */
-function shQuote(s: string): string {
-	return `'${s.replaceAll("'", `'\\''`)}'`;
-}
-
 /**
- * Minutes of inactivity after which Daytona stops a sandbox on its own.
+ * When the provider stops a sandbox by itself.
  *
- * Deliberately looser than Hezo's own idle windows: this is the backstop
- * for a server that died holding sandboxes, not the mechanism. If it were equal
- * the provider could stop a container in the same moment Hezo was handing it to
- * the next run.
+ * `idleSeconds` is a backstop for a server that died holding sandboxes, not the
+ * mechanism: Hezo suspends idle containers itself, on tighter windows. Were it
+ * equal, the provider could stop a container in the same moment Hezo was handing
+ * it to the next run. A command being followed or a channel held open counts as
+ * activity.
+ *
+ * `lifetimeSeconds` is the longest every Daytona plan allows. The provider has
+ * no "never", and counts from the last start; see {@link DaytonaEngine.usable}.
  */
-const DAYTONA_IDLE_STOP_MIN = 10;
+const LIFECYCLE: DaytonaLifecycle = { lifetimeSeconds: 24 * 60 * 60, idleSeconds: 10 * 60 };
 
 /**
  * How long a start or stop waits for the sandbox to reach a resting state, and
@@ -1057,34 +997,31 @@ const SETTLE_TIMEOUT_MS = 180_000;
 const SETTLE_POLL_MS = 500;
 
 /**
- * How long a new sandbox may take to come up, and the longest gap between two
- * looks at it.
- *
- * A warm create is up in under a second, but the first create from a new agent
- * image waits while Daytona builds that image. Measured on the hosted fleet on
- * the day a release moved the image: four first sandboxes took between 7.6 and
- * 8.3 minutes to start, and a fifth was still building after 20. An earlier
- * incident outlasted a three-minute bound twice in a row. Twenty minutes is more
- * than twice the slowest build that finished, so a create that runs out is one
- * Daytona is not going to finish, and its error says so.
+ * How long a start may wait for free capacity before the provider gives it up.
+ * Inside {@link SETTLE_TIMEOUT_MS}, so the provider's reason is what is reported.
+ * Left out it is a day, and the sandbox would start with nobody waiting for it.
  */
-const CREATE_WAIT_TIMEOUT_MS = 20 * 60_000;
-const CREATE_POLL_MAX_MS = 5_000;
+const START_QUEUE_TIMEOUT_SECONDS = 150;
 
 /**
- * How many times a start is asked for before `startContainer` gives up.
+ * How long a new sandbox may take to come up, and the same again for an image
+ * that has to be built first; then the longest gap between two looks at it.
  *
- * Measured against the live API: one stop-then-start in four answered 200 and
- * never moved the sandbox, and asking again moved it. Three attempts turn that
- * into a fault that has to repeat three times running before a run sees it.
+ * A create is normally up in a second and the published image builds in 35
+ * (both measured). Twenty minutes is what the image builds of Daytona's previous
+ * platform needed on a bad day, and it is passed to the provider as well, so a
+ * create given up on here is not one that turns up later.
  */
+const CREATE_WAIT_TIMEOUT_SECONDS = 20 * 60;
+const CREATE_POLL_MAX_MS = 5_000;
+
+/** How many times a start that came to nothing is asked for before `startContainer` gives up. */
 export const DAYTONA_START_ATTEMPTS = 3;
 
 /**
- * How long a sandbox may sit at rest after an accepted start before the start
- * counts as dropped. A warm start is under way within a second or so; this is
- * several times that, and a dropped start stayed put for the whole two minutes
- * it was watched, so the grace only ever delays the retry, never misjudges it.
+ * How long a sandbox may sit at rest with no start pending before the start
+ * counts as dropped. The record shows a pending start at once (measured), so the
+ * grace only ever delays the retry.
  */
 const START_DROP_GRACE_MS = 5_000;
 
@@ -1101,34 +1038,32 @@ const START_DROP_GRACE_MS = 5_000;
 const STOP_WAIT_TIMEOUT_MS = 5 * 60_000;
 const STOP_WAIT_POLL_MS = 2_000;
 
-/** A sandbox's last known state, desired state and provider reason, for an error message. */
+/** A sandbox's last known state and the provider's reason, for an error message. */
 function describeLastState(sandbox: DaytonaSandbox | null): string {
 	const reason = sandbox?.errorReason ? `, reason: ${sandbox.errorReason}` : '';
-	return `last state "${sandbox?.state ?? 'gone'}", desired "${sandbox?.desiredState ?? 'unknown'}"${reason}`;
+	return `last state "${sandbox?.state ?? 'gone'}"${reason}`;
 }
 
 function isRunning(state: string): boolean {
-	return state === 'started';
+	return state === 'running';
 }
 
+/** States only a removal leads out of. */
 function isFailed(state: string): boolean {
-	return state === 'error' || state === 'build_failed';
+	return state === 'failed' || state === 'lost';
 }
 
 /**
- * Resting states - the ones Daytona stays in until something asks it to move.
- * Everything else (`creating`, `starting`, `stopping`, `restoring`, …) is a
- * transition in flight; see {@link DaytonaEngine.settle} for why the unknown
- * case falls on the transitional side.
+ * Whether a sandbox is at rest: in a state it stays in until something asks it to
+ * move, with no accepted start still to come and nothing provisional about the
+ * reading. Both count for a running one too: for up to two seconds after a create or
+ * a start, reads alternate between `running` and the state before it (measured).
+ * Everything else is a transition in flight; see {@link DaytonaEngine.settle} for why the unknown case falls there.
  */
-function isSettled(state: string): boolean {
-	return (
-		isRunning(state) ||
-		isFailed(state) ||
-		state === 'stopped' ||
-		state === 'destroyed' ||
-		state === 'archived'
-	);
+function isSettled({ state, startPending, provisional }: DaytonaSandbox): boolean {
+	if (isFailed(state)) return true;
+	if (startPending || provisional) return false;
+	return isRunning(state) || state === 'stopped' || state === 'paused';
 }
 
 /**
@@ -1143,8 +1078,6 @@ function dockerStatusFor(state: string): string {
 	switch (state) {
 		case 'stopped':
 		case 'paused':
-		case 'archived':
-		case 'destroyed':
 			return 'exited';
 		default:
 			return 'created';

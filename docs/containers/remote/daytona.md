@@ -6,13 +6,17 @@ section: Containers
 
 # Daytona
 
-[Daytona](https://www.daytona.io) is the managed sandbox service Hezo supports today.
+[Daytona](https://www.daytona.com) is the managed sandbox service Hezo supports today.
 Everything on [Remote containers](/docs/containers/remote/overview) applies; this page
 carries the figures and caveats that are Daytona's own.
 
+Hezo uses Daytona v2, the service at `app.daytona.com`. If your instance ran containers on
+Daytona v0 (`app.daytona.io`), read [Moving from Daytona v0](#moving-from-daytona-v0).
+
 ## Connecting
 
-1. Create an API key in your Daytona dashboard.
+1. Create an API key in your Daytona dashboard at `app.daytona.com`. It must be able to
+   manage sandboxes and images.
 2. In Hezo, open **Settings -> Containers**, choose Daytona, and paste the key.
 3. Confirm the switch. Hezo checks the key before destroying anything, so a wrong key
    leaves you exactly where you were.
@@ -36,93 +40,100 @@ You can also set it at startup on a brand-new instance, with
 what a fresh instance starts on; see
 [Setting the service at startup](/docs/containers/overview#setting-the-service-at-startup).
 
-`--daytona-api-url` (or `containers.daytona.apiUrl`) points Hezo at a regional or self-hosted
-Daytona endpoint instead of the public API.
+`--daytona-api-url` (or `containers.daytona.apiUrl`) points Hezo at another address that
+speaks the Daytona v2 API. Most instances never set it.
 
 ## Limits
 
 These numbers are Daytona's. Another provider will have different ones.
 
-- **A sandbox gets at most 8 GB of memory.** A project memory cap above that is refused
+- **A sandbox gets at most 128 GB of memory.** A project memory cap above that is refused
   when the run tries to start, with the limit named.
-- **Your account has a total disk quota across all sandboxes**, and it is usually what you
-  hit first - before the memory quota, and before Hezo's own memory budget. It is what
-  makes **Disk per container** the setting to think about here: at Hezo's 5 GB default a
-  30 GB quota is six sandboxes at once, where the 10 GB Hezo used to request would have
-  allowed three. If runs queue while the memory budget looks free, this is the limit to
-  check.
+- **A sandbox gets at least 10 GB of disk.** If **Disk per container** is lower than that,
+  Daytona still allocates 10 GB. Hezo keeps judging the container against the figure you
+  set, and replaces one that fills most of it.
+- **Your plan limits how many sandboxes run at once**: 100 on Starter and 5,000 on Team.
+  When Hezo is at that limit a new sandbox waits for a free place, and the run fails with
+  Daytona's reason if none comes up in time.
+- **A sandbox runs for at most 24 hours after its last start.** Hezo moves that deadline
+  forward while a container is in use, so a long run is not cut off.
 
-Size Hezo's total container memory and its disk per container against whichever of those
-binds first for your plan.
+Daytona sets its limits per plan and changes them from time to time. The
+[limits page](https://www.daytona.com/docs/limits) has the current figures.
 
 ## Startup time
 
-**A sandbox usually starts in a few seconds.** The first one after a new release of the
-agent image takes longer, because Daytona has to build that image first. That has taken
-anywhere from half a minute to about eight minutes. While it builds, the Containers page
-shows the project as Starting. Hezo waits up to twenty minutes for the sandbox to start and
-sends it nothing before then. If it still has not started, or the build fails, the run fails
-with a message that names the sandbox, the state it got stuck in, and Daytona's reason.
+**A sandbox usually starts in a second or two.** The first one after a new release of the
+agent image takes longer, because Daytona has to build that image first. That took about 35
+seconds when we measured it. While it builds, the Containers page shows the project as
+Starting. Hezo waits up to twenty minutes for the build, then up to twenty minutes for the
+sandbox, and sends the sandbox nothing before it is running. If either one fails or takes
+too long, the run fails with a message that carries Daytona's reason.
 
-The build is cached on the text of the Dockerfile Hezo sends rather than on an image tag,
-which is why Hezo pins the image by digest. A tag would be byte-identical forever and
-Daytona would keep serving a stale toolchain.
+Hezo pins the image by digest rather than by tag, so a new release of the image is always
+a new build. With a tag, Daytona would see the same text each time and keep serving the old
+toolchain.
 
 ## Network access from a sandbox
 
-**Daytona filters outbound traffic by protocol, not just by destination**, and this is the
-one limit most likely to surprise you. Measured from a live sandbox:
+**A sandbox can open connections to the internet with any TCP protocol**, SSH included.
+Daytona lets you restrict this for your organization. If you do, keep the hosts your agents
+need open, such as GitHub and the package registries.
 
-- **HTTPS works**, to the common developer hosts Daytona pre-approves - GitHub, package
-  registries and similar. A host outside that set has its connection accepted and then
-  reset partway through, which surfaces as `curl: (35) Recv failure: Connection reset by peer`.
-- **SSH does not work, on any port.** Port 22 is dropped, so you get a connect timeout.
-  Port 443 accepts the connection and then resets it once the traffic turns out not to be
-  TLS, which surfaces as `kex_exchange_identification: read: Connection reset by peer`. It
-  reads like the far end refusing you, but the reset comes from Daytona.
-- **Other non-TLS protocols behave like SSH** - admitted, then reset.
-
-Daytona does expose network settings on a sandbox (an allowlist of domains, or one of IP
-ranges), and Hezo could set them, but neither lifts this. A domain allowlist matches on the
-server name inside a TLS handshake, which SSH has none of; and allowing the destination's
-own IP ranges outright still leaves both SSH ports dead, because the filter is looking at
-the protocol.
-
-**What this means in practice.** Agents are told which container service they are on and
-what its network will carry, so they reach for an HTTPS equivalent - a REST API or an MCP
-connector - rather than retrying an `ssh` that cannot succeed. If you are choosing a
-container service and your work genuinely needs SSH out of the container, local Docker is
-the one that has it.
+Agents are told which container service they are on and what its network carries. Git still
+uses HTTPS, as it does on every container service, because that is how Hezo keeps your
+GitHub token out of the container. See
+[Git and verified commits](/docs/security/git-and-verified-commits).
 
 ## Caveats
 
-- **Agent output arrives over one long-lived connection**, which Daytona's gateway closes when
-  it goes quiet - and an agent thinking or waiting on a tool call is quiet for tens of seconds
-  at a time. Hezo reopens it and carries on from where it stopped, so a run is not affected. If
-  it cannot stay open at all, the run is retried rather than failed.
-- **Daytona's gateway returns a brief error now and then** - most often a `502 Bad Gateway`
-  while it cannot reach the service behind it. Hezo retries these itself, so a passing blip
-  does not fail a container that is starting up, a project resuming, or a run in progress. If
-  it lasts longer than that the operation fails with the status Daytona returned, and the
-  container list shows the project's real state on the next refresh.
-- **Daytona can accept a start and then not carry it out.** The sandbox stays stopped even
-  though the request succeeded. Hezo checks that a resumed sandbox is actually running
-  before it hands it to a run, and tries the start up to three times in all. If the sandbox
-  still does not start, the run fails with a message that names the sandbox and its state,
-  and the sandbox is worth a look in the Daytona dashboard.
-- **Suspended sandboxes still count.** A suspended container holds its memory and disk
-  against your account quota. On a small plan, idle projects can hold the whole allowance.
+- **Agent output arrives over one long-lived connection.** If that connection drops, Hezo
+  opens it again and carries on from the last output it received, so the run is not
+  affected. If it cannot stay open at all, the run is retried rather than failed.
+- **Daytona sometimes returns a brief error**, such as a `502 Bad Gateway` or a request to
+  slow down. Hezo waits and tries again, so a passing error does not fail a container that is
+  starting up, a project resuming, or a run in progress. If it lasts longer than that, the
+  operation fails with the status Daytona returned.
+- **Hezo checks that a resumed sandbox is running before it hands it to a run.** It asks for
+  the start up to three times in all. If the sandbox still does not start, the run fails with
+  a message that names the sandbox and its state, and the sandbox is worth a look in the
+  Daytona dashboard.
+- **A suspended sandbox still costs storage.** It does not count toward your plan's limit on
+  running sandboxes, and Daytona does not bill its CPU or memory. Daytona does bill the disk
+  space it has written.
+- **Daytona stops a sandbox that nobody has used for 10 minutes.** Hezo normally suspends idle
+  containers itself before that. This is the backstop for an instance that went down and left
+  its containers running. The files are kept, and the container resumes on the next run.
 
-## When the quota is already full
+## Sandboxes you no longer need
 
-A create refused with `Total disk limit exceeded` means the account has no room left,
-not that anything is wrong with Hezo. Hezo removes its own sandboxes once nothing
-references them - including the ones a previous life of the same instance left behind,
-which it recognises by a label carrying an id kept beside the data directory rather than
-in the database, so a `--reset` does not lose track of them. That sweep runs at startup
-and every ten minutes after.
+Hezo removes its own sandboxes once nothing references them. That includes the ones a
+previous life of the same instance left behind, which it recognises by a label carrying an
+id kept beside the data directory rather than in the database, so a `--reset` does not lose
+track of them. That sweep runs at startup and every ten minutes after.
 
 What Hezo will **not** touch is a sandbox another Hezo created, because several instances
 can share one Daytona account and it has no way to know whether that one is busy. If the
-dashboard shows sandboxes from an instance you no longer run, remove them there. Lowering
-**Disk per container** is the other lever: it decides how many fit in the quota at all.
+dashboard shows sandboxes from an instance you no longer run, remove them there.
+
+## Moving from Daytona v0
+
+Daytona is closing v0, the service at `app.daytona.io`. It stops running container sandboxes
+on a date that depends on your organization, and deletes them some weeks later. Daytona
+emails the dates to each organization.
+
+Hezo moves to v2 when you update it. You do not need a new API key or a new setting: your
+Daytona organization and its keys work on both, and an instance that saved the v0 address
+uses the v2 one instead. Agents keep working, and each project gets a new container on its
+next run.
+
+**Hezo cannot reach a container it left on v0.** Work that was pushed to GitHub is safe. If
+a v0 container holds commits that were never pushed, Hezo opens a task that lists the
+project, repository, branch and container. To recover the work, open the container at
+`app.daytona.io` and push the branch. Do that before Daytona deletes it.
+
+Hezo does not delete the containers it left on v0. Delete the ones you do not need in the v0
+dashboard, or leave them for Daytona to delete.
+
+A self-hosted Daytona server that speaks the v0 API is no longer supported. An instance that
+points at one refuses to start and says so.

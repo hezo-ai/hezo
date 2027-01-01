@@ -20,8 +20,8 @@ export type LogLevelName = 'debug' | 'info' | 'warn' | 'error';
  */
 export const DEFAULT_TELEMETRY_ENDPOINT = 'https://hezo.ai/api/telemetry';
 
-/** Daytona's public control plane. Re-exported by `sandbox/daytona/client.ts`; see above. */
-export const DEFAULT_DAYTONA_API_URL = 'https://app.daytona.io/api';
+/** Daytona's public control plane (v2). Re-exported by `sandbox/daytona/client.ts`; see above. */
+export const DEFAULT_DAYTONA_API_URL = 'https://api.daytona.com';
 
 /**
  * The public GitHub OAuth app Hezo ships with. An instance that registers its

@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_CONTAINER_DISK_GB, poolDiskCeilingBytes } from '@hezo/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -122,6 +126,32 @@ describe('buildMemoryUsageScript', () => {
 
 	it('emits the charge and the discount as two plain numbers', () => {
 		expect(buildMemoryUsageScript()).toContain('printf "%s %s\\n" "$cur"');
+	});
+});
+
+describe('buildMemoryUsageScript in a machine of its own', () => {
+	/** Run the real script against a made-up `memory.stat`. */
+	const run = (stat: string) => {
+		const root = mkdtempSync(join(tmpdir(), 'hezo-cgroup-'));
+		try {
+			writeFileSync(join(root, 'memory.stat'), stat);
+			const script = buildMemoryUsageScript({ ownKernel: true }).replaceAll('/sys/fs/cgroup', root);
+			return execFileSync('sh', ['-c', script], { encoding: 'utf8' });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	};
+
+	it('adds up the charge, and leaves out the parts that are already inside it', () => {
+		// 3 GB, past what a 32-bit awk can print. `kernel_stack` is within `kernel`.
+		const out = run(
+			'anon 3221225472\nfile 1000\nkernel 500\nkernel_stack 90\nsock 10\ninactive_file 400\n',
+		);
+		expect(parseCgroupMemory(out)).toEqual({ usedBytes: 3221226582, rawUsageBytes: 3221226982 });
+	});
+
+	it('says nothing when there is nothing to read', () => {
+		expect(parseCgroupMemory(run(''))).toBeNull();
 	});
 });
 

@@ -87,16 +87,14 @@ rather than a share of your RAM: it is what a fully busy instance may hold on yo
 provider plan at once. The Containers settings page names the service in use and shows
 which of the two rules applies.
 
-**Your provider account, which Hezo cannot see.** Providers cap how much memory and disk
-your organisation may hold across all sandboxes at once, and on a small plan that ceiling
-is reached well before Hezo's memory budget is. Hezo keeps admitting runs the provider
-then refuses, and the refusal surfaces as a container error on the project, naming the
-provider's limit.
+**Your provider account, which Hezo cannot see.** Providers limit what one account may run
+at once, and some plans also cap total memory or disk. If your plan's limit is lower than
+Hezo's memory budget, Hezo keeps admitting runs the provider then refuses, and the refusal
+surfaces as a container error on the project, naming the provider's limit.
 
-To size the budget so this does not happen, divide your plan's total memory **and** its
-total disk by what one container takes, and use the smaller of the two. Note a container
-takes slightly more than its cap (the cap plus a little headroom, rounded up to whole GB).
-The actual figures are per provider: see the provider's own page.
+To avoid that, set the budget to no more than your plan can run: the number of containers
+your plan allows, times the memory of one container. The actual figures are per provider: see
+the provider's own page.
 
 **The per-sandbox cap, which the provider enforces.** Providers also cap a single sandbox.
 Ask for more than the provider can give and the run fails with a message naming the limit.
@@ -113,16 +111,13 @@ of the system is sized against that promise.
   them, and it replaces a container that fills most of its allocation, so a run never runs
   out of space partway through.
 
-  It is worth sizing deliberately rather than raising to be safe: disk is billed and
-  quota'd per sandbox, and the account-wide disk quota is usually what binds first, so
-  every extra GB is one fewer container you can run at once. Divide your plan's disk quota
-  by this number to see how many sandboxes your plan actually allows.
+  It is worth sizing deliberately rather than raising to be safe, because providers bill
+  disk per sandbox. A provider can also have a minimum, and then a lower figure here does not
+  make the sandbox smaller.
 - **Idle containers are suspended, not destroyed.** A project keeps at most one suspended
   container, which resumes with its clones and worktrees intact; extra containers from a
   burst are destroyed when they go idle and are rebuilt from the git remote next time. A
-  suspended sandbox still counts against your provider account's memory and disk limits, so
-  on a small plan a handful of idle projects can hold the whole allowance. If runs start
-  failing to provision while nothing appears to be running, that is what to look at.
+  suspended sandbox still takes up storage at the provider, and the provider can bill for it.
 
   A container holding commits that have not reached the remote is always suspended rather
   than destroyed, whichever of these retires it, so the work is never the thing that gets

@@ -694,6 +694,24 @@ test('a credential-model notice lists each provider and its model, or that it ne
 	expect(text).toContain('Local (ollama) needs a model chosen');
 });
 
+// ─── daytona_v0_work ────────────────────────────────────────────────────────
+
+test('the Daytona v0 notice lists each container, with its branch where one is known', async () => {
+	const { findByTestId } = renderSystem(
+		comment({
+			kind: 'daytona_v0_work',
+			branches: [
+				{ container_id: 'ctr-a', project: 'Shop', repo: 'api', branch: 'hezo/T-1' },
+				{ container_id: 'ctr-b', project: 'Blog', repo: null, branch: null },
+			],
+		}),
+	);
+	const notice = await findByTestId('daytona-v0-work-comment');
+	expect(notice.textContent).toContain('commits that were never pushed');
+	const rows = [...notice.querySelectorAll('li')].map((li) => li.textContent);
+	expect(rows).toEqual(['Shop: api hezo/T-1 ctr-a', 'Blog ctr-b']);
+});
+
 // ─── budget_conversion ──────────────────────────────────────────────────────
 
 test('budget_conversion names each budget by scope and punctuates dollars by the number format', async () => {

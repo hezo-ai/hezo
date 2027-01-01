@@ -17,12 +17,12 @@ import { TUNNEL_PORT_BASE, TUNNEL_PORT_RANGE, type TunnelPorts } from '../endpoi
  * restart cannot leave a listener behind for this to collide with.
  *
  * **That property is Docker's for free and Daytona's only by construction.**
- * Closing a Daytona PTY socket does not kill what runs on it - measured; only
- * deleting the session does - so the client survives its channel unless that
+ * Closing the socket to a Daytona process does not end it - measured; only
+ * deleting the process does - so the client survives its channel unless that
  * delete lands. It used to be attempted once, in the background, and a failure
  * was logged and forgotten: the orphan then held this container's three ports,
  * and the next run's client died with `EADDRINUSE` having lost MCP and egress
- * for the whole run. The delete is retried now (`deletePtySessionWithRetry`),
+ * for the whole run. The delete is retried now (`DaytonaClient.endProcess`),
  * which is what makes the sentence above true on that backend rather than
  * merely assumed. If a third backend cannot promise it either, this allocator -
  * not that adapter - is what has to change.

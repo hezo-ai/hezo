@@ -1311,8 +1311,8 @@ export class JobManager {
 	 * run, a chat turn, a provisioning git op) and they are indistinguishable from
 	 * inside, which is why this is a startup pass rather than a cron.
 	 *
-	 * The orphan is Daytona-shaped but the sweep is not: closing a PTY there does
-	 * not kill what runs on it, so a server stopped before its close path ran
+	 * The orphan is Daytona-shaped but the sweep is not: closing a channel there
+	 * does not end its process, so a server stopped before its close path ran
 	 * (every `ctrl-c` on a dev loop) abandons a client that goes on holding that
 	 * sandbox's three loopback ports. The next tunnel into the container then dies
 	 * on `EADDRINUSE` and the run loses MCP, egress and ssh entirely - reported

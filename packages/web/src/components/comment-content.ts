@@ -229,7 +229,21 @@ export interface SystemCredentialModelContent {
 	text?: string;
 }
 
+/** The containers an upgrade left on Daytona v0 with commits that were never pushed. */
+export interface SystemDaytonaV0WorkContent {
+	kind: 'daytona_v0_work';
+	branches?: Array<{
+		container_id: string;
+		project: string;
+		/** Null with `branch` when nothing recorded which branch it was. */
+		repo: string | null;
+		branch: string | null;
+	}>;
+	text?: string;
+}
+
 export type SystemContent =
+	| SystemDaytonaV0WorkContent
 	| SystemStatusChangeContent
 	| SystemTaskLinkContent
 	| SystemParentChangeContent

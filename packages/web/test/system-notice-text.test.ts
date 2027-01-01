@@ -86,6 +86,12 @@ test('a credential-model notice reads as its opening sentence, by its kind', () 
 	);
 });
 
+test('the Daytona v0 notice reads as its opening sentence', () => {
+	expect(systemNoticeText({ kind: 'daytona_v0_work' }, localeFor(Language.En))).toContain(
+		'can no longer reach the ones on Daytona v0',
+	);
+});
+
 test('any other system comment has no notice text, so the row keeps its own words', () => {
 	const locale = localeFor(Language.En);
 	expect(systemNoticeText({ kind: 'status_change' } as SystemContent, locale)).toBeNull();

@@ -100,7 +100,7 @@ it fails rather than leaking anything.
 
 HTTPS rather than SSH because it is the transport that works everywhere. A
 [remote container service](/docs/containers/remote/overview) may carry only HTTPS out of
-the sandbox - Daytona, for instance, blocks SSH on every port.
+the sandbox, and the token swap above needs HTTPS in any case.
 
 ## Committed work is never lost
 

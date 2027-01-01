@@ -326,7 +326,10 @@ export async function startup(config: HezoConfig): Promise<StartupResult> {
 			);
 			const { redactSandboxApiUrl } = await import('./lib/sandbox-backend-info.js');
 			const { DEFAULT_DAYTONA_API_URL } = await import('./services/sandbox/daytona/client.js');
-			const display = redactSandboxApiUrl(resolved.daytonaApiUrl || DEFAULT_DAYTONA_API_URL);
+			const { currentDaytonaApiUrl } = await import('./services/sandbox/daytona/api-url.js');
+			const display = redactSandboxApiUrl(
+				currentDaytonaApiUrl(resolved.daytonaApiUrl || DEFAULT_DAYTONA_API_URL),
+			);
 			initialEngine = createPendingEngine(pendingUnlockMessage(display));
 			sandboxBackendInfo = { backend: resolved.backend, display };
 			log.info(
@@ -525,6 +528,16 @@ export async function startup(config: HezoConfig): Promise<StartupResult> {
 		await postDefaultModelBackfillNotice(db, wsManager);
 	} catch (err) {
 		log.error('Failed to post the default model notice:', err);
+	}
+	// Before the pool's reconcile first runs, which would find each of these gone
+	// and drop the record of what it held.
+	try {
+		const { postDaytonaV0ContainersNotice } = await import(
+			'./services/sandbox/daytona/v0-containers-notice.js'
+		);
+		await postDaytonaV0ContainersNotice(db, wsManager);
+	} catch (err) {
+		log.error('Failed to post the Daytona v0 containers notice:', err);
 	}
 
 	// A key-holding instance has no setup screen to create its admin or capture

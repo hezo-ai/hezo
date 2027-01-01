@@ -65,6 +65,7 @@ together from H24 on.
 | **H49** | A spent hours allowance is a hard stop: no run onto a warm container, work in flight handed back, every container retired | a pinned allowance a busy instance cannot run hours past | **done**, changes self-hosted behaviour |
 | **H50** | A new Daytona container is running before anything runs in it | a run whose failure names the sandbox's state, not a toolbox 404 | **done**, changes self-hosted behaviour on Daytona |
 | **H51** | `policy.managedModelSettings` | a new model, host or address on every running instance, with no rebuild | **done** |
+| **H52** | Agent containers on Daytona v2, with a saved v0 address moved to v2 on upgrade | a hosted instance that can run an agent once v0 stops running containers (2027-01-15 for a tier 2 organisation) | **done**, changes self-hosted behaviour on Daytona |
 
 `H1 → H3`; `H2 → H3`; `H4 → H5`; `H3 → H5`. **H9, H14, H15 and H16 are
 independent** of the SSO chain and of each other.
@@ -686,8 +687,8 @@ DO-marketplace image build passes; docs updated in the same PR.
 
 ## H18 — A 1-vCPU Daytona shape *(optional, and the largest cost lever left)*
 
-`services/sandbox/daytona/engine.ts:120` hardcodes `DEFAULT_CPU = 2` with no
-key, flag or setting behind it. vCPU is roughly 75% of the container-hour rate,
+`DEFAULT_CONTAINER_VCPU` is 2, with no key, flag or setting behind it. On Daytona v2
+that is one core, and a core can be asked for in fractions. vCPU is roughly 75% of the container-hour rate,
 so a 1-vCPU option would cut it by about 38% — which the cloud plan itself calls
 the largest remaining lever on container cost.
 
@@ -1168,6 +1169,10 @@ from 2026-12-11, when a release moved the agent image: four first sandboxes took
 7.6 to 8.3 minutes to start and a fifth was still building after twenty. The
 image name, digest lookup and build text moved to `@hezo/shared` so the plane can
 have Daytona build a new image before any instance asks for it.
+
+**Since then the adapter has moved to Daytona v2**, where the state waited for is
+`running` and the same image builds in about 35 seconds. The rule has not changed.
+The rest of this section describes v0.
 
 **Two runs on a hosted instance failed on a sandbox Daytona was still
 building.** On 2026-11-20 two runs in one project, queued at 00:00:01 and

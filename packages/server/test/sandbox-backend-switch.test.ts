@@ -93,7 +93,7 @@ describe('SandboxBackendHolder', () => {
 
 		await holder.swap({
 			engine: b.engine,
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 		});
 
 		// The same handle, not a re-read one. This is the assertion that matters:
@@ -134,7 +134,7 @@ describe('SandboxBackendHolder', () => {
 
 		await holder.swap({
 			engine: b.engine,
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 		});
 		// The outgoing backend is not re-prepared, and the incoming one is.
 		expect(a.calls).toEqual([`docker:prepareHost:${holderDataDir}`]);
@@ -151,10 +151,10 @@ describe('SandboxBackendHolder', () => {
 
 		await holder.swap({
 			engine: engineNamed('daytona').engine,
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 		});
 		expect(holder.backend).toBe(SandboxBackend.Daytona);
-		expect(holder.info.display).toBe('https://app.daytona.io/api');
+		expect(holder.info.display).toBe('https://api.daytona.com');
 	});
 
 	it('carries the memory answer across the swap, which is what re-sizes the budget', async () => {
@@ -172,7 +172,7 @@ describe('SandboxBackendHolder', () => {
 
 		await holder.swap({
 			engine: engineNamed('daytona').engine,
-			info: { backend: SandboxBackend.Daytona, display: 'https://app.daytona.io/api' },
+			info: { backend: SandboxBackend.Daytona, display: 'https://api.daytona.com' },
 		});
 		expect(captured.containerHostMemory()).toBeNull();
 	});

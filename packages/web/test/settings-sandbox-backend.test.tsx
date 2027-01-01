@@ -58,13 +58,13 @@ test('managed variant names the provider and shows the redacted endpoint', async
 	const { findByTestId } = renderManaged({
 		...BACKEND_BASE,
 		backend: 'daytona',
-		display: 'https://app.daytona.io/api',
+		display: 'https://api.daytona.com',
 	});
 
 	const name = await findByTestId('settings-sandbox-backend-name');
 	expect(name.textContent).toBe('Daytona');
 	const display = await findByTestId('settings-sandbox-backend-display');
-	expect(display.textContent).toBe('https://app.daytona.io/api');
+	expect(display.textContent).toBe('https://api.daytona.com');
 });
 
 test('the local variant shows no endpoint line at all', async () => {
@@ -84,14 +84,14 @@ test('the card offers no way to change the backend', () => {
 	const { container } = renderManaged({
 		...BACKEND_BASE,
 		backend: 'daytona',
-		display: 'https://app.daytona.io/api',
+		display: 'https://api.daytona.com',
 	});
 	expect(container.querySelectorAll('button, input, select, a')).toHaveLength(0);
 });
 
 test('the card does not render for non-superusers', () => {
 	const { queryByTestId } = renderManaged(
-		{ ...BACKEND_BASE, backend: 'daytona', display: 'https://app.daytona.io/api' },
+		{ ...BACKEND_BASE, backend: 'daytona', display: 'https://api.daytona.com' },
 		{ superuser: false },
 	);
 	expect(queryByTestId('settings-sandbox-backend')).toBeNull();
@@ -103,7 +103,7 @@ test('renders the backend locked when the deployer pinned it', async () => {
 	const { findByTestId } = renderManaged({
 		...BACKEND_BASE,
 		backend: 'daytona' as SandboxBackend,
-		display: 'app.daytona.io',
+		display: 'api.daytona.com',
 		backend_pinned: true,
 	});
 

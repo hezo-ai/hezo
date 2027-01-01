@@ -126,7 +126,7 @@ once.
 | --- | --- | --- |
 | Where the container runs | Your machine | The provider's machines |
 | Prerequisite | A running Docker daemon | An account and API key with the provider |
-| What bounds concurrency | Your machine's memory | Your provider plan's memory and disk quota |
+| What bounds concurrency | Your machine's memory | Your provider plan's limits |
 | Load on your machine | Every container | Effectively none |
 | Cost | Hardware you already own | Billed by the provider |
 

@@ -3,7 +3,7 @@
  *
  * **The suite runs on a different runtime from the code it is driving**, and the
  * two disagree about how long a quiet stream may stay open.
- * `DaytonaClient.followCommandLog` holds one response open for the whole command
+ * `DaytonaClient` holds one response open for the whole command
  * and lets the far end, not the client, decide when it is dead - so under Bun it
  * absorbs the ~5 minute idle timeout Bun's `fetch` enforces by reconnecting into
  * its bounded retry loop (`.dev/bun-issues.md`). vitest runs under Node, whose

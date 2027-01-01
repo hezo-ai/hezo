@@ -17,7 +17,7 @@ const log = logger.child('tunnel-mux');
  * for and pumps bytes between them and the shared channel.
  *
  * Everything transport-specific is behind {@link ByteChannel}, so the same
- * multiplexer drives Docker's exec attach and a provider's PTY WebSocket - the
+ * multiplexer drives Docker's exec attach and a provider's WebSocket - the
  * two backends differ in the channel underneath, never in the framing or the
  * flow control above it.
  */

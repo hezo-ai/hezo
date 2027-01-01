@@ -20,6 +20,7 @@ import type { MasterKeyManager } from '../../crypto/master-key';
 import type { Db } from '../../db/database';
 import { getSystemMeta, pinnedSetting, setSystemMeta } from '../../lib/system-meta';
 import { logger } from '../../logger';
+import { currentDaytonaApiUrl } from './daytona/api-url';
 import type { SandboxBackendHolder } from './holder';
 import { openSandboxBackend } from './open';
 
@@ -65,11 +66,12 @@ export async function getSandboxBackendSetting(db: Db): Promise<SandboxBackend> 
 }
 
 export async function getStoredDaytonaApiUrl(db: Db): Promise<string | null> {
-	return getSystemMeta(db, DAYTONA_API_URL_KEY);
+	const stored = await getSystemMeta(db, DAYTONA_API_URL_KEY);
+	return stored ? currentDaytonaApiUrl(stored) : stored;
 }
 
 export async function setStoredDaytonaApiUrl(db: Db, url: string | null): Promise<void> {
-	await setSystemMeta(db, DAYTONA_API_URL_KEY, url ?? '');
+	await setSystemMeta(db, DAYTONA_API_URL_KEY, url ? currentDaytonaApiUrl(url) : '');
 }
 
 /**

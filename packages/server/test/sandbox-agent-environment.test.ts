@@ -25,10 +25,11 @@ describe('what an agent is told about its container', () => {
 		const block = buildContainerEnvironmentBlock(SandboxBackend.Daytona);
 		expect(block).toContain('Daytona');
 		expect(block).toContain('a third-party service');
-		// The specific thing an agent gets wrong without being told: it reads the
-		// reset as the far end refusing its key and retries.
-		expect(block).toContain('ssh');
-		expect(block).toContain('kex_exchange_identification');
+		// Daytona's network is open. Told otherwise, an agent works around a limit
+		// that is not there.
+		expect(block).toContain('HTTPS, SSH, and other TCP protocols all work');
+		// The one thing about the network that holds on every backend.
+		expect(block).toContain('egress proxy');
 	});
 
 	it('describes local Docker as this machine, not a third party', () => {
