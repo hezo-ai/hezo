@@ -19,6 +19,7 @@ import { WebSocketManager } from '../src/services/ws';
 import { buildApp } from '../src/startup';
 import { authHeader, createStubDocker, createTestApp, seedProjectContainer } from './helpers/app';
 import { createTestContext, destroyTestContext, type ServerTestContext } from './helpers/context';
+import { seedMonthToDateSeconds } from './helpers/uptime';
 
 const claudeLine = (obj: unknown) => `${JSON.stringify(obj)}\n`;
 const assistantText = (text: string) =>
@@ -308,11 +309,7 @@ describe('CEO chat HTTP routes', () => {
 			expect((await before.json()).data.hours_exhausted).toBe(false);
 
 			await setMonthlyContainerHours(ctx.db, 10);
-			await ctx.db.query(
-				`INSERT INTO container_uptime_entries (container_id, started_at, ended_at, backend)
-				 VALUES ('spent-hours-read', date_trunc('month', now() AT TIME ZONE 'UTC'),
-				         date_trunc('month', now() AT TIME ZONE 'UTC') + interval '10 hours', 'docker')`,
-			);
+			await seedMonthToDateSeconds(ctx.db, 10 * 3600);
 			try {
 				const res = await app.request('/api/chat/conversation', {
 					headers: authHeader(ctx.token),
@@ -321,9 +318,7 @@ describe('CEO chat HTTP routes', () => {
 				expect((await res.json()).data.hours_exhausted).toBe(true);
 			} finally {
 				await setMonthlyContainerHours(ctx.db, 0);
-				await ctx.db.query(
-					`DELETE FROM container_uptime_entries WHERE container_id = 'spent-hours-read'`,
-				);
+				await ctx.db.query('DELETE FROM container_uptime_entries');
 			}
 		});
 

@@ -34,6 +34,7 @@ import type { WsSocket } from '../src/services/ws';
 import { WebSocketManager } from '../src/services/ws';
 import { createStubDocker, seedCeoWebConversation, seedProjectContainer } from './helpers/app';
 import { createTestContext, destroyTestContext, type ServerTestContext } from './helpers/context';
+import { seedMonthToDateSeconds } from './helpers/uptime';
 
 const claudeLine = (obj: unknown) => `${JSON.stringify(obj)}\n`;
 const assistantText = (text: string) =>
@@ -322,11 +323,7 @@ describe('ChatSessionManager', () => {
 		await ctx.db.query('DELETE FROM container_pool_members WHERE project_id = $1', [projectId]);
 		await ctx.db.query(`UPDATE projects SET container_id = NULL WHERE id = $1`, [projectId]);
 		await setMonthlyContainerHours(ctx.db, 10);
-		await ctx.db.query(
-			`INSERT INTO container_uptime_entries (container_id, started_at, ended_at, backend)
-			 VALUES ('spent-chat-test', date_trunc('month', now() AT TIME ZONE 'UTC'),
-			         date_trunc('month', now() AT TIME ZONE 'UTC') + interval '10 hours', 'docker')`,
-		);
+		await seedMonthToDateSeconds(ctx.db, 10 * 3600);
 		try {
 			const res = await manager.sendTurn({ text: 'hello?' });
 			// The refusal happens in the background turn: the reply bubble fails and
@@ -347,9 +344,7 @@ describe('ChatSessionManager', () => {
 			expect(rows.rows[2].system_kind).toBe(ChatSystemMessageKind.BudgetExceeded);
 		} finally {
 			await setMonthlyContainerHours(ctx.db, 0);
-			await ctx.db.query(
-				`DELETE FROM container_uptime_entries WHERE container_id = 'spent-chat-test'`,
-			);
+			await ctx.db.query('DELETE FROM container_uptime_entries');
 			await manager.stop();
 		}
 	});
