@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.89.0 - 2027-01-01
+
+### Features
+
+- **server:** move the Daytona container backend to Daytona v2 ([#1263](https://github.com/hezo-ai/hezo/pull/1263))
+
+### Bug Fixes
+
+- **runs:** stop OpenCode stalling while it installs its plugin package ([#1264](https://github.com/hezo-ai/hezo/pull/1264))
+
+### Other
+
+- Show task status as a dot on phones ([#1257](https://github.com/hezo-ai/hezo/pull/1257))
+
+**Full Changelog**: https://github.com/hezo-ai/hezo/compare/0.88.0...0.89.0
+
 ## 0.88.0 - 2026-12-25
 
 ### Features
