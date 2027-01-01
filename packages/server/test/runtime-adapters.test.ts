@@ -653,6 +653,19 @@ describe('opencode adapter', () => {
 		).toThrow(/hostHomeDir/);
 	});
 
+	it('turns off the audit that stalls OpenCode installing its plugin package', () => {
+		// With the audit on, the first run on a new container, and every run in a
+		// repository carrying `.opencode`, stands still until a 2 GB container kills
+		// it. The install happens with or without connectors, so the switch does too.
+		for (const descriptors of [[HEZO_DESCRIPTOR], []]) {
+			const { envEntries } = adapter.build(descriptors, {
+				hostHomeDir: HOME,
+				containerHomeDir: HOME,
+			});
+			expect(envEntries).toContain('npm_config_audit=false');
+		}
+	});
+
 	it('writes opencode.json with a remote MCP server and points OPENCODE_CONFIG at it', () => {
 		const injection = adapter.build([HEZO_DESCRIPTOR], {
 			hostHomeDir: HOME,
@@ -660,7 +673,7 @@ describe('opencode adapter', () => {
 		});
 
 		expect(injection.cliArgs).toEqual([]);
-		expect(injection.envEntries).toEqual([`OPENCODE_CONFIG=${HOME}/opencode.json`]);
+		expect(injection.envEntries).toContain(`OPENCODE_CONFIG=${HOME}/opencode.json`);
 		expect(injection.files.length).toBe(1);
 		const file = injection.files[0];
 		expect(file.hostPath).toBe(`${HOME}/opencode.json`);

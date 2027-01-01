@@ -87,6 +87,16 @@ const CONFIG_BASENAME = 'opencode.json';
 // runtimes' MCP ceilings and is safely above any real Hezo tool call.
 const MCP_REQUEST_TIMEOUT_MS = 600_000;
 
+// OpenCode installs its plugin package into every writable config directory that
+// lacks it - its own on a new container, and a repository's `.opencode` on every
+// fresh checkout - using the npm library built into the CLI. The vulnerability
+// audit that ends that install runs away there: it holds the CLI's one thread and
+// grows, so the run stands still for a minute or more and a 2 GB container kills
+// it. Measured on 1.18.32, on Docker and on Daytona; with the audit off the same
+// install finishes in seconds. The library reads npm's own env config, so the run
+// env carries the switch. An agent's explicit `npm audit` still works.
+const NPM_AUDIT_OFF_ENV = 'npm_config_audit=false';
+
 function buildRemoteServer(d: McpHttpDescriptor): OpencodeRemoteServer {
 	const headers: Record<string, string> = { ...(d.headers ?? {}) };
 	if (d.bearerToken) headers.Authorization = `Bearer ${d.bearerToken}`;
@@ -204,7 +214,7 @@ export const opencodeAdapter: RuntimeAdapter = {
 
 		return {
 			cliArgs: [],
-			envEntries: [`OPENCODE_CONFIG=${configContainerPath}`],
+			envEntries: [`OPENCODE_CONFIG=${configContainerPath}`, NPM_AUDIT_OFF_ENV],
 			files: [
 				{
 					hostPath: join(ctx.hostHomeDir, CONFIG_BASENAME),
